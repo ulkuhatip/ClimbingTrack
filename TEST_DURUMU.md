@@ -1,6 +1,12 @@
 # Test durumu: ne doğrulandı, ne doğrulanmadı
 
-Tarih: 21.12.2026. **Bu paketin hiçbir parçası henüz gerçek Deneyap Kart'a yüklenip denenmedi.** Aşağıdaki "doğrulandı" satırları yazılım testleri ve derleme kontrolleridir.
+Tarih: 21.12.2026 (panel yenilemesi sonrası güncellendi). **Bu paketin hiçbir parçası henüz gerçek Deneyap Kart'a yüklenip denenmedi.** Aşağıdaki "doğrulandı" satırları yazılım testleri ve derleme kontrolleridir.
+
+## Son çalıştırma (21.12.2026, Windows 11, Python 3.12.10, scikit-learn 1.6.1, pandas 3.1.2, numpy 2.5.5)
+- `python run_tests.py`: **5/5 Python testi geçti** (test_app, test_rest, test_rfid, test_duo, test_ui_api).
+- **C++ firmware testleri bu makinede ÇALIŞTIRILMADI** (g++ yok, otomatik atlandı). Firmware bu güncellemede değiştirilmedi; C++ sonuçları önceki çalıştırmaya aittir. `test_duo` önceden kaydedilmiş firmware simülasyon çıktısını (`tests/fixtures/duo_sim_output.jsonl`) kullandı.
+- Firmware bu güncellemede **arduino-cli ile yeniden derlenmedi** (değişiklik yok).
+- Düzeltilen hata: SQLite bağlantıları `with` bloğunda kapanmıyordu; Windows'ta veri tabanı dosyası kilitli kalıyor ve testler geçici klasörü silerken başarısız oluyordu. `db.connect()` artık bağlantıyı kapatıyor.
 
 ## Doğrulandı (bilgisayarda)
 | Kontrol | Nasıl | Sonuç |
@@ -11,9 +17,11 @@ Tarih: 21.12.2026. **Bu paketin hiçbir parçası henüz gerçek Deneyap Kart'a 
 | Uçtan uca yazılım zinciri | `tests/test_duo.py`: firmware simülasyonunun JSON çıktısı → gerçek `usb_bridge.py` → SQLite → API | iki istasyonun setleri, canlı satırları ve örnekleri karışmıyor; replay doğru istasyonun mesafelerini veriyor; Wi-Fi batch + USB tekrarı tek kayıt; LAN token/çerez/salt okunur |
 | AI | `tests/test_app.py`, `test_duo.py` | 4 egzersiz için ayrı RF, kullanıcıya göre ayrık test, baseline, confusion matrix; öneri sınır dışına çıkmıyor; hareket modeli az veriyle eğitmeyi reddediyor |
 | Eski sürüm uyumu | `test_rest.py`, `test_rfid.py`, eski firmware testleri | eski veri tabanı göçü, eski tek istasyon mesajları ve RFID cevapları çalışıyor |
-| Panel | Headless Chrome + sahte iki istasyon akışı (`tests/panel_feed_sim.py`) | iki 3D model ölçüme göre hareket ediyor, sparkline, replay, karşılaştırma, metrikler; konsol hatası yok |
+| Panel (önceki sürüm) | Headless Chrome + sahte iki istasyon akışı (`tests/panel_feed_sim.py`) | iki 3D model ölçüme göre hareket ediyor, sparkline, replay, karşılaştırma, metrikler; konsol hatası yok |
+| Yeni dört sayfalı panel | Headless Chrome (SwiftShader) ekran görüntüleri, 1440 px ve 640 px genişlik | Live Training (demo: şınav, squat, plank, hangboard; tekrar/yarım tekrar sayımı, plank kopması), Athletes, AI Coach (tahmin + öneri + açıklama), Model Lab; JavaScript konsol hatası yok. **Gerçek istasyon verisiyle yeni panel görsel olarak denenmedi** (yalnızca API testleriyle) |
+| Panel API'si ve AI kuralları | `tests/test_ui_api.py` | eğitilmemiş model tahmin/öneri üretmiyor; yeniden eğitimde eski model dosyası siliniyor; gerçek veri yetersizliği egzersiz başına raporlanıyor; bench gerçek veriye sayılmıyor; `/api/dataset`, `/api/coach`, canlı ölçüm/sn; demo.js sunucuya istek atmıyor |
 
-Tümünü çalıştırmak: `python run_tests.py` (son çalıştırma: 10/10 geçti).
+Tümünü çalıştırmak: `python run_tests.py` (g++ olan makinede 6 C++ + 5 Python testi).
 
 Sentetik model sonuçları (test kullanıcıları eğitimde yok, baseline balanced accuracy %50): şınav %60, squat %73, plank %64, hangboard %68 balanced accuracy. **Sentetik veridir, gerçek performans kanıtı değildir.**
 
@@ -29,7 +37,9 @@ Sentetik model sonuçları (test kullanıcıları eğitimde yok, baseline balanc
 | RFID + RGB LED (1A, GPIO13) | Kısa LED titremesi beklenir |
 | Wi-Fi görevi (FreeRTOS, çekirdek 0) | Derlendi, hiç çalıştırılmadı. Okul ağı cihazları ayırıyorsa (client isolation) telefon hotspot'u kullanın |
 | Gerçek sporcuyla şınav/squat/plank/hangboard | Hiç denenmedi. Varsayılan kalibrasyonlar tahmindir |
-| Panelin telefonda görünümü | Masaüstü Chrome'da denendi |
+| Panelin telefonda görünümü | Yalnızca masaüstü Chrome'da (640 px'e kadar daraltılarak) denendi; gerçek telefon/tablette denenmedi |
+| Yeni panelin gerçek ESP32 akışıyla görünümü | Bağlantı şeridi (USB/Wi-Fi, ölçüm/sn), 3D figürün gerçek ölçümle hareketi ve son set satırı yalnızca API testleriyle doğrulandı |
+| 3D figür performansı | Üç WebGL görünümü (2 canlı + replay) gölgeli çiziliyor; zayıf bilgisayarda/telefonda kare hızı denenmedi |
 | Uzun süreli çalışma | Saatlerce akış, SQLite büyümesi denenmedi (set dışı örnekler 10 dk sonra silinir) |
 
 ## Bilinen sınırlamalar (tasarım gereği)

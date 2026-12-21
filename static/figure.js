@@ -1,74 +1,210 @@
-// Sensor-driven 3D figure (Three.js). NOT skeleton tracking: the pose is chosen by the exercise and ONE number
+// Sensor-driven 3D athlete (Three.js). NOT skeleton tracking: the pose is chosen by the exercise and ONE number
 // computed from the measured distance and the station's calibration:
 //   repetition exercises (pushup, squat): p = (d - cal_a) / (cal_b - cal_a), 0 = start position, 1 = full depth
 //   position exercises (plank, hang): inPos = cal_a <= d <= cal_b, plus the offset of d inside that band
 // Nothing else moves the figure. No measurement -> the figure freezes and turns grey.
+//
+// Anatomy: joint positions are solved in world space for every frame (hands and feet stay on the floor / holds,
+// two-bone IK for elbows and knees), then tapered limb meshes are placed between the joints.
+// Coordinates: x = athlete's left, y = up, z = athlete's front when standing. Units: metres (~1.75 m athlete).
 import * as THREE from "./three.module.min.js";
 
 const D2R=Math.PI/180;
 const lerp=(a,b,t)=>a+(b-a)*t;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const LEN={ua:.30,fa:.27,th:.44,sh:.43,torso:.50,shW:.19,hipW:.10};
+const UP=V(0,1,0);
 
-// Joint angles (degrees) and root transform for keyframes. x = forward/back swing.
-// root: [x,y,z] position of hips, rot: body pitch (deg, +forward), each limb: [x-swing, z-spread]
-const POSES={
-  // values solved so hands/feet stay near the floor or bar (limb lengths: arm .30+.28, leg .44+.44, hip->shoulder .50)
-  stand:   {root:[0,0.95,0],    rot:0, spine:0, neck:0,  sh:[0,8],   el:0,   hip:[0,4],  kn:0},
-  pushTop: {root:[0,0.37,0],    rot:65,spine:0, neck:-15,sh:[65,8],  el:0,   hip:[0,4],  kn:0},
-  pushBot: {root:[0,0.23,-0.08],rot:75,spine:0, neck:-20,sh:[43,30], el:-100,hip:[0,4],  kn:0},
-  sqTop:   {root:[0,0.95,0],    rot:0, spine:0, neck:0,  sh:[85,8],  el:0,   hip:[0,6],  kn:0},
-  sqBot:   {root:[0,0.42,-0.32],rot:0, spine:35,neck:-25,sh:[70,8],  el:0,   hip:[95,14],kn:-110},
-  plankOn: {root:[0,0.18,0],    rot:78,spine:0, neck:-15,sh:[78,10], el:-90, hip:[0,4],  kn:0},
-  kneel:   {root:[0,0.50,0],    rot:0, spine:0, neck:0,  sh:[10,8],  el:-20, hip:[0,6],  kn:-90},
-  hangOn:  {root:[0,1.07,0],    rot:0, spine:0, neck:0,  sh:[180,10],el:0,   hip:[5,4],  kn:-10},
-  hangOff: {root:[0,0.95,0],    rot:0, spine:0, neck:0,  sh:[0,8],   el:0,   hip:[0,4],  kn:0},
-};
-function mix(a,b,t){
-  const o={};for(const k in a){const va=a[k],vb=b[k];o[k]=Array.isArray(va)?va.map((x,i)=>lerp(x,vb[i],t)):lerp(va,vb,t)}return o;
+// Two-bone IK: elbow/knee position for root A, end T, lengths l1,l2; pole = side the joint bends towards.
+function ik(A,T,l1,l2,pole){
+  const d0=T.clone().sub(A),d=clamp(d0.length(),Math.abs(l1-l2)+1e-3,l1+l2-1e-4),dir=d0.normalize();
+  const a=(l1*l1-l2*l2+d*d)/(2*d),h=Math.sqrt(Math.max(0,l1*l1-a*a));
+  const perp=pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir)));
+  if(perp.lengthSq()<1e-8)perp.copy(UP);perp.normalize();
+  return {mid:A.clone().add(dir.clone().multiplyScalar(a)).add(perp.multiplyScalar(h)),end:A.clone().add(dir.multiplyScalar(d))};
+}
+const side=(v,s)=>V(v.x*s,v.y,v.z);
+function limbs(J,poleArm,poleLeg){   // fill elbows/knees from shoulders/hands and hips/ankles
+  for(const [k,s] of [["L",1],["R",-1]]){
+    const a=ik(J["sh"+k],J["wr"+k],LEN.ua,LEN.fa,side(poleArm,s));J["el"+k]=a.mid;J["wr"+k]=a.end;
+    const l=ik(J["hp"+k],J["an"+k],LEN.th,LEN.sh,side(poleLeg,s));J["kn"+k]=l.mid;J["an"+k]=l.end;
+  }
+  return J;
+}
+// Build symmetric joints from mid-line points (shoulder mid, hip mid) and a lateral width.
+function base(shMid,hipMid){
+  return {shL:shMid.clone().add(V(LEN.shW,0,0)),shR:shMid.clone().add(V(-LEN.shW,0,0)),
+          hpL:hipMid.clone().add(V(LEN.hipW,0,0)),hpR:hipMid.clone().add(V(-LEN.hipW,0,0))};
+}
+function headFrom(J,look=0){   // neck + head continue the spine; look tilts the head forward (rad)
+  const sm=J.shL.clone().add(J.shR).multiplyScalar(.5),hm=J.hpL.clone().add(J.hpR).multiplyScalar(.5);
+  const up=sm.clone().sub(hm).normalize(),lat=J.shL.clone().sub(J.shR).normalize(),front=lat.clone().cross(up).normalize();
+  const dir=up.clone().multiplyScalar(Math.cos(look)).add(front.clone().multiplyScalar(Math.sin(look)));
+  J.neck=sm.clone().add(up.clone().multiplyScalar(.07));J.head=J.neck.clone().add(dir.multiplyScalar(.13));
+  return J;
 }
 
+// ---- poses (one scalar each) ----
+const TOE_Z=-.83,ANK_Y=.10,BODY=LEN.th+LEN.sh+LEN.torso;
+const pushTopS=.60,thTop=Math.asin((pushTopS-ANK_Y)/BODY),HAND_Z=TOE_Z+BODY*Math.cos(thTop)+.03;
+function pushup(p){
+  const hs=lerp(pushTopS,.16,p),th=Math.asin((hs-ANK_Y)/BODY),b=V(0,Math.sin(th),Math.cos(th));
+  const ank=V(0,ANK_Y,TOE_Z),hip=ank.clone().add(b.clone().multiplyScalar(LEN.th+LEN.sh)),sh=ank.clone().add(b.clone().multiplyScalar(BODY));
+  const J=base(sh,hip);
+  for(const [k,s] of [["L",1],["R",-1]]){
+    J["wr"+k]=V(.25*s,.035,HAND_Z);J["an"+k]=V(.09*s,ANK_Y,TOE_Z);J["to"+k]=V(.09*s,.015,TOE_Z+.05);
+  }
+  limbs(J,V(.9,.5,-.7),V(0,1,0));
+  return headFrom(J,.25);
+}
+function squat(p){
+  const hip=V(0,lerp(.93,.47,p),lerp(-.02,-.25,p)),lean=lerp(4,42,p)*D2R;
+  const sh=hip.clone().add(V(0,Math.cos(lean),Math.sin(lean)).multiplyScalar(LEN.torso));
+  const J=base(sh,hip),arm=lerp(12,88,p)*D2R,ad=V(0,-Math.cos(arm),Math.sin(arm)).multiplyScalar(.55);
+  for(const [k,s] of [["L",1],["R",-1]]){
+    J["an"+k]=V(.16*s,.08,0);J["to"+k]=V(.21*s,.02,.17);J["wr"+k]=J["sh"+k].clone().add(ad).add(V(-.03*s,0,0));
+  }
+  limbs(J,V(.3,-1,-.3),V(.35,0,1));
+  return headFrom(J,lerp(.05,-.45,p));   // head stays level while the torso leans
+}
+function plank(band){   // forearm plank, elbows under shoulders; band: chest height inside the calibrated band
+  const sh=V(0,.35,.45),ankZ=.45-Math.sqrt(BODY*BODY-.25*.25);
+  const J=base(sh,V(0,0,0));
+  const ank=V(0,ANK_Y,ankZ),b=sh.clone().sub(ank).normalize(),hip=ank.clone().add(b.multiplyScalar(LEN.th+LEN.sh));hip.y+=.045*band;
+  Object.assign(J,base(sh,hip));
+  for(const [k,s] of [["L",1],["R",-1]]){
+    J["el"+k]=V(.17*s,.05,.46);J["wr"+k]=V(.11*s,.04,.72);
+    J["an"+k]=V(.09*s,ANK_Y,ankZ);J["to"+k]=V(.09*s,.015,ankZ+.05);
+    J["kn"+k]=J["hp"+k].clone().lerp(J["an"+k],.5);
+  }
+  return headFrom(J,.3);
+}
+function kneel(){   // resting between plank holds
+  const hip=V(0,.50,-.02),sh=hip.clone().add(V(0,.49,.08)),J=base(sh,hip);
+  for(const [k,s] of [["L",1],["R",-1]]){
+    J["kn"+k]=V(.11*s,.06,0);J["an"+k]=V(.11*s,.07,-.42);J["to"+k]=V(.11*s,.02,-.55);
+    J["wr"+k]=J["sh"+k].clone().add(V(.03*s,-.54,.06));
+  }
+  for(const [k,s] of [["L",1],["R",-1]]){const a=ik(J["sh"+k],J["wr"+k],LEN.ua,LEN.fa,V(0,0,-1));J["el"+k]=a.mid;J["wr"+k]=a.end}
+  return headFrom(J,0);
+}
+const HOLD_Y=2.22,HOLD_Z=.09;
+function hang(band){   // hanging from the board, feet off the floor; band: small body swing
+  const sh=V(0,HOLD_Y-.555,.03+.02*band),hip=V(0,sh.y-LEN.torso,.0+.05*band),J=base(sh,hip);
+  for(const [k,s] of [["L",1],["R",-1]]){
+    J["wr"+k]=V(.21*s,HOLD_Y,HOLD_Z);J["an"+k]=hip.clone().add(V(.09*s,-.84,.02));J["to"+k]=J["an"+k].clone().add(V(0,-.05,.13));
+  }
+  limbs(J,V(1,0,-.6),V(0,0,1));
+  return headFrom(J,-.12);
+}
+function stand(){
+  const hip=V(0,.93,0),sh=V(0,1.43,.02),J=base(sh,hip);
+  for(const [k,s] of [["L",1],["R",-1]]){
+    J["an"+k]=V(.12*s,.08,0);J["to"+k]=V(.14*s,.02,.17);J["wr"+k]=J["sh"+k].clone().add(V(.05*s,-.55,.03));
+  }
+  limbs(J,V(0,0,-1),V(0,0,1));
+  return headFrom(J,0);
+}
+function mixJ(A,B,t){const o={};for(const k in A)o[k]=A[k].clone().lerp(B[k],t);return o}
+
+// Camera presets: az 0 = pure side view from the athlete's left, 90 = front. el = elevation (deg).
+const CAM={pushup:{az:28,el:14,dist:3.0,t:V(0,.32,-.15)},plank:{az:28,el:14,dist:3.0,t:V(0,.28,-.15)},
+           squat:{az:40,el:9,dist:3.9,t:V(0,.86,-.08)},hang:{az:-58,el:4,dist:4.6,t:V(0,1.3,.05)}};
+
 export class Figure{
-  constructor(canvas,{accent="#5fb4ff"}={}){
+  constructor(canvas,{accent="#5ab0ff"}={}){
     this.canvas=canvas;
-    this.renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,preserveDrawingBuffer:true});
-    this.renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
-    this.scene=new THREE.Scene();
-    this.camera=new THREE.PerspectiveCamera(38,1,0.05,50);
-    this.camera.position.set(1.8,1.05,2.0);this.camera.lookAt(0,0.45,0);
-    this.scene.add(new THREE.HemisphereLight(0xdfefff,0x1a2226,1.1));
-    const sun=new THREE.DirectionalLight(0xffffff,1.3);sun.position.set(2,4,3);this.scene.add(sun);
-    const grid=new THREE.GridHelper(4,16,0x35505a,0x22343a);this.scene.add(grid);
-    this.matBody=new THREE.MeshStandardMaterial({color:accent,roughness:.55,metalness:.05});
-    this.matJoint=new THREE.MeshStandardMaterial({color:0xe9f1f4,roughness:.6});
+    const r=this.renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,preserveDrawingBuffer:true});
+    r.setPixelRatio(Math.min(2,window.devicePixelRatio||1));r.shadowMap.enabled=true;r.shadowMap.type=THREE.PCFSoftShadowMap;
+    r.outputColorSpace=THREE.SRGBColorSpace;
+    this.scene=new THREE.Scene();this.scene.fog=new THREE.Fog(0x0b1015,6,12);
+    this.camera=new THREE.PerspectiveCamera(36,1,0.05,40);
+    this.scene.add(new THREE.HemisphereLight(0xdbe8ff,0x1a2026,.9));
+    const key=new THREE.DirectionalLight(0xffffff,2.0);key.position.set(2.5,4.5,3);key.castShadow=true;
+    key.shadow.mapSize.set(1024,1024);Object.assign(key.shadow.camera,{left:-2.5,right:2.5,top:3,bottom:-1.5,near:.5,far:12});key.shadow.bias=-.0005;
+    this.scene.add(key);
+    const rim=new THREE.DirectionalLight(new THREE.Color(accent),.9);rim.position.set(-3,2.5,-3);this.scene.add(rim);
+    // floor + subtle grid
+    const floor=new THREE.Mesh(new THREE.CircleGeometry(4,64),new THREE.MeshStandardMaterial({color:0x121a20,roughness:.95}));
+    floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;this.scene.add(floor);
+    const grid=new THREE.GridHelper(6,24,0x22313a,0x18242b);grid.position.y=.001;this.scene.add(grid);
+    // materials
     this.accent=new THREE.Color(accent);this.grey=new THREE.Color(0x56636a);
-    this.build();
-    // sensor: small box + beam whose length is the MEASURED distance (scaled), so the viewer sees the input
-    this.sensor=new THREE.Mesh(new THREE.BoxGeometry(.12,.04,.08),new THREE.MeshStandardMaterial({color:0x2d9c6a}));
-    this.scene.add(this.sensor);
-    this.beamMat=new THREE.MeshBasicMaterial({color:0x52e0a0,transparent:true,opacity:.35});
-    this.beam=new THREE.Mesh(new THREE.CylinderGeometry(.012,.05,1,12,1,true),this.beamMat);this.scene.add(this.beam);
-    this.bar=new THREE.Mesh(new THREE.BoxGeometry(.9,.06,.12),new THREE.MeshStandardMaterial({color:0x9a7a55}));
-    this.bar.position.set(0,2.15,0);this.scene.add(this.bar);
-    this.state={exercise:"pushup",p:0,inPos:false,band:0,ok:false};
-    this.cur=mix(POSES.stand,POSES.stand,0);
-    this.resize();
-    this.frame(0);   // draw the idle figure once
+    this.mJersey=new THREE.MeshStandardMaterial({color:accent,roughness:.6});
+    this.mSkin=new THREE.MeshStandardMaterial({color:0xd3dde2,roughness:.55});
+    this.mShorts=new THREE.MeshStandardMaterial({color:0x2c3a44,roughness:.7});
+    this.mShoe=new THREE.MeshStandardMaterial({color:0x1c262d,roughness:.5});
+    this.buildBody();this.buildProps();
+    this.sensor=new THREE.Mesh(new THREE.BoxGeometry(.12,.035,.07),new THREE.MeshStandardMaterial({color:0x1f9e72,roughness:.4}));
+    this.sensor.castShadow=true;this.scene.add(this.sensor);
+    this.beam=new THREE.Mesh(new THREE.CylinderGeometry(.01,.045,1,16,1,true),new THREE.MeshBasicMaterial({color:0x4fd1a5,transparent:true,opacity:.28,depthWrite:false}));
+    this.scene.add(this.beam);
+    this.state={exercise:"pushup",p:0,inPos:false,band:0,ok:false,d:null};
+    this.sm={p:0,s:0,band:0};          // smoothed inputs (short smoothing only, never invented motion)
+    this.cam={...CAM.pushup,t:CAM.pushup.t.clone()};this.user={az:0,el:0};
+    this.bindDrag();this.resize();this.frame(0);
   }
-  limb(len,r){   // capsule hanging down from its pivot (group origin)
-    const g=new THREE.Group();
-    const m=new THREE.Mesh(new THREE.CapsuleGeometry(r,len-2*r,6,12),this.matBody);m.position.y=-len/2;g.add(m);
-    const j=new THREE.Mesh(new THREE.SphereGeometry(r*1.15,12,10),this.matJoint);g.add(j);
-    g.userData.len=len;return g;
+  bone(r1,r2,mat){const m=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,1,14),mat);m.castShadow=true;this.scene.add(m);return m}
+  ball(r,mat,sx=1,sy=1,sz=1){const m=new THREE.Mesh(new THREE.SphereGeometry(r,18,14),mat);m.scale.set(sx,sy,sz);m.castShadow=true;this.scene.add(m);return m}
+  buildBody(){
+    const B=this.b={};
+    // torso: chest, abdomen, pelvis ellipsoids in one group oriented by the spine
+    const t=B.torso=new THREE.Group();t.matrixAutoUpdate=false;this.scene.add(t);
+    const add=(r,sx,sy,sz,y,mat)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(r,22,16),mat);m.scale.set(sx,sy,sz);m.position.y=y;m.castShadow=true;t.add(m);return m};
+    add(1,.18,.17,.115,.37,this.mJersey);add(1,.145,.15,.10,.19,this.mJersey);add(1,.155,.11,.105,.02,this.mShorts);
+    B.neck=this.bone(.045,.05,this.mSkin);B.head=this.ball(.105,this.mSkin,.92,1.08,1);
+    B.face=new THREE.Mesh(new THREE.BoxGeometry(.11,.035,.03),new THREE.MeshStandardMaterial({color:0x10171c,roughness:.3}));this.scene.add(B.face);
+    for(const k of ["L","R"]){
+      B["ua"+k]=this.bone(.052,.042,this.mJersey);B["fa"+k]=this.bone(.04,.031,this.mSkin);
+      B["th"+k]=this.bone(.078,.056,this.mShorts);B["sh"+k]=this.bone(.054,.038,this.mSkin);
+      B["jS"+k]=this.ball(.055,this.mJersey);B["jE"+k]=this.ball(.041,this.mSkin);B["jK"+k]=this.ball(.057,this.mSkin);
+      B["hand"+k]=this.ball(.045,this.mSkin,.8,1.2,.55);B["foot"+k]=new THREE.Mesh(new THREE.BoxGeometry(.09,.07,1),this.mShoe);
+      B["foot"+k].castShadow=true;this.scene.add(B["foot"+k]);
+    }
   }
-  build(){
-    const root=this.root=new THREE.Group();this.scene.add(root);
-    const spine=this.spine=new THREE.Group();root.add(spine);
-    const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.13,.36,6,14),this.matBody);torso.position.y=.27;torso.scale.set(1,1,.72);spine.add(torso);
-    const neck=this.neck=new THREE.Group();neck.position.y=.56;spine.add(neck);
-    const head=new THREE.Mesh(new THREE.SphereGeometry(.11,20,16),this.matJoint);head.position.y=.12;neck.add(head);
-    const arm=s=>{const u=this.limb(.3,.045);u.position.set(.2*s,.5,0);spine.add(u);const l=this.limb(.28,.04);l.position.y=-.3;u.add(l);return [u,l]};
-    const leg=s=>{const u=this.limb(.44,.065);u.position.set(.1*s,0,0);root.add(u);const l=this.limb(.44,.055);l.position.y=-.44;u.add(l);return [u,l]};
-    [this.shL,this.elL]=arm(1);[this.shR,this.elR]=arm(-1);[this.hpL,this.knL]=leg(1);[this.hpR,this.knR]=leg(-1);
+  buildProps(){
+    const P=this.props={};
+    P.mat=new THREE.Mesh(new THREE.BoxGeometry(.75,.012,1.9),new THREE.MeshStandardMaterial({color:0x1c3b35,roughness:.9}));
+    P.mat.position.set(0,.006,-.2);P.mat.receiveShadow=true;this.scene.add(P.mat);
+    const wood=new THREE.MeshStandardMaterial({color:0x8a6a48,roughness:.7});
+    P.hang=new THREE.Group();this.scene.add(P.hang);
+    const wall=new THREE.Mesh(new THREE.BoxGeometry(1.6,2.9,.06),new THREE.MeshStandardMaterial({color:0x1a242b,roughness:.9}));wall.position.set(0,1.45,.2);wall.receiveShadow=true;
+    const board=new THREE.Mesh(new THREE.BoxGeometry(.72,.16,.07),wood);board.position.set(0,HOLD_Y+.05,.14);board.castShadow=true;
+    const lip=new THREE.Mesh(new THREE.BoxGeometry(.66,.025,.05),wood);lip.position.set(0,HOLD_Y-.015,.1);
+    P.hang.add(wall,board,lip);
+  }
+  seg(m,A,B,len){   // place a unit-length bone between two points
+    const d=B.clone().sub(A),l=d.length()||1e-4;m.position.copy(A).add(B).multiplyScalar(.5);
+    m.quaternion.setFromUnitVectors(UP,d.divideScalar(l));m.scale.set(1,len??l,1);
+  }
+  pose(J){
+    const B=this.b,sm=J.shL.clone().add(J.shR).multiplyScalar(.5),hm=J.hpL.clone().add(J.hpR).multiplyScalar(.5);
+    const up=sm.clone().sub(hm),tl=up.length();up.normalize();
+    const x=J.shL.clone().sub(J.shR).add(J.hpL.clone().sub(J.hpR)).normalize(),z=x.clone().cross(up).normalize();x.copy(up.clone().cross(z));
+    B.torso.matrix.makeBasis(x,up.clone().multiplyScalar(tl/LEN.torso),z).setPosition(hm);B.torso.matrixWorldNeedsUpdate=true;
+    this.seg(B.neck,sm.clone().add(up.clone().multiplyScalar(.02)),J.head);B.neck.scale.y*=.8;
+    B.head.position.copy(J.head);B.head.quaternion.setFromUnitVectors(UP,J.head.clone().sub(J.neck).normalize());
+    // face visor: on the front of the head
+    const hd=J.head.clone().sub(J.neck).normalize(),fz=x.clone().cross(hd).normalize();
+    B.face.position.copy(J.head).add(fz.clone().multiplyScalar(.092)).add(hd.clone().multiplyScalar(.015));
+    B.face.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,hd,fz));
+    for(const k of ["L","R"]){
+      this.seg(B["ua"+k],J["sh"+k],J["el"+k]);this.seg(B["fa"+k],J["el"+k],J["wr"+k]);
+      this.seg(B["th"+k],J["hp"+k],J["kn"+k]);this.seg(B["sh"+k],J["kn"+k],J["an"+k]);
+      B["jS"+k].position.copy(J["sh"+k]);B["jE"+k].position.copy(J["el"+k]);B["jK"+k].position.copy(J["kn"+k]);
+      const fd=J["wr"+k].clone().sub(J["el"+k]).normalize();
+      B["hand"+k].position.copy(J["wr"+k]).add(fd.clone().multiplyScalar(.05));B["hand"+k].quaternion.setFromUnitVectors(UP,fd);
+      const f=B["foot"+k],a=J["an"+k],t=J["to"+k],dir=t.clone().sub(a),fl=Math.max(.16,dir.length()+.06);
+      f.position.copy(a).add(t).multiplyScalar(.5);f.lookAt(t.clone().add(dir));f.scale.set(1,1,fl);
+    }
+  }
+  bindDrag(){   // drag = orbit around the athlete, double-click = default camera
+    let drag=null;const c=this.canvas;c.style.touchAction="pan-y";c.style.cursor="grab";
+    c.addEventListener("pointerdown",e=>{drag={x:e.clientX,y:e.clientY,az:this.user.az,el:this.user.el};c.setPointerCapture(e.pointerId);c.style.cursor="grabbing"});
+    c.addEventListener("pointermove",e=>{if(!drag)return;this.user.az=clamp(drag.az-(e.clientX-drag.x)*.4,-160,160);this.user.el=clamp(drag.el+(e.clientY-drag.y)*.25,-8,55)});
+    const end=()=>{drag=null;c.style.cursor="grab"};c.addEventListener("pointerup",end);c.addEventListener("pointercancel",end);
+    c.addEventListener("dblclick",()=>{this.user.az=0;this.user.el=0});
   }
   resize(){
     const w=this.canvas.clientWidth||300,h=this.canvas.clientHeight||240;
@@ -76,47 +212,42 @@ export class Figure{
   }
   // measurement -> state. d in cm (null = no reading), cal=[a,b]
   setMeasurement(exercise,d,cal,ok){
-    const s=this.state;s.exercise=exercise;s.ok=!!ok&&d!=null&&cal&&cal[0]!=null&&cal[1]!=null;
+    const s=this.state;s.exercise=exercise in CAM?exercise:"pushup";s.ok=!!ok&&d!=null&&cal&&cal[0]!=null&&cal[1]!=null;
     if(!s.ok)return;                                     // freeze: keep the last pose
     const [a,b]=cal;
-    if(exercise==="pushup"||exercise==="squat"){s.p=clamp((d-a)/(b-a),-0.1,1.15)}
-    else{s.inPos=d>=a&&d<=b;s.band=s.inPos?clamp((d-(a+b)/2)/((b-a)/2),-1,1):0;s.d=d}
+    if(s.exercise==="pushup"||s.exercise==="squat"){s.p=clamp((d-a)/(b-a),-0.1,1.15)}
+    else{s.inPos=d>=a&&d<=b;s.band=s.inPos?clamp((d-(a+b)/2)/((b-a)/2),-1,1):0}
     s.d=d;s.cal=cal;
   }
-  target(){
-    const s=this.state,p=clamp(s.p,0,1);
+  joints(){
+    const s=this.state,m=this.sm;
     switch(s.exercise){
-      case "pushup":return mix(POSES.pushTop,POSES.pushBot,p);
-      case "squat":return mix(POSES.sqTop,POSES.sqBot,p);
-      // plank: the sensor under the chest measures chest height -> small hip/torso height change inside the band
-      case "plank":{const t=mix(POSES.kneel,POSES.plankOn,s.inPos?1:0);if(s.inPos){t.root=[0,0.18+0.05*s.band,0];t.rot=78-4*s.band}return t}
-      default:{const t=mix(POSES.hangOff,POSES.hangOn,s.inPos?1:0);if(s.inPos)t.root=[0,1.07,0.06*s.band];return t}
+      case "pushup":return pushup(clamp(m.p,0,1));
+      case "squat":return squat(clamp(m.p,0,1));
+      case "plank":return mixJ(kneel(),plank(m.band),m.s);
+      default:return mixJ(stand(),hang(m.band),m.s);
     }
-  }
-  apply(P){
-    this.root.position.set(...P.root);this.root.rotation.x=P.rot*D2R;
-    this.spine.rotation.x=P.spine*D2R;this.neck.rotation.x=P.neck*D2R;
-    for(const [u,l,s] of [[this.shL,this.elL,1],[this.shR,this.elR,-1]]){u.rotation.set(P.sh[0]*D2R*-1,0,P.sh[1]*D2R*s);l.rotation.x=P.el*D2R}
-    for(const [u,l,s] of [[this.hpL,this.knL,1],[this.hpR,this.knR,-1]]){u.rotation.set(P.hip[0]*D2R*-1,0,P.hip[1]*D2R*s*.3);l.rotation.x=-P.kn*D2R}
   }
   sensorPose(){
     const s=this.state,ex=s.exercise,len=s.ok&&s.d!=null?clamp(s.d/100,0.02,2.2):0;
-    this.bar.visible=ex==="hang";
-    if(ex==="hang"){this.sensor.position.set(0,1.4,0.9);this.sensor.rotation.set(Math.PI/2,0,0);
-      this.beam.position.set(0,1.4,0.9-len/2);this.beam.rotation.set(-Math.PI/2,0,0);}
-    else{const z=ex==="squat"?-0.16:0.28;this.sensor.position.set(0,0.02,z);this.sensor.rotation.set(0,0,0);
-      this.beam.position.set(0,0.02+len/2,z);this.beam.rotation.set(Math.PI,0,0);}
+    this.props.hang.visible=ex==="hang";this.props.mat.visible=ex==="pushup"||ex==="plank";
+    if(ex==="hang"){this.sensor.position.set(0,1.3,.16);this.sensor.rotation.set(Math.PI/2,0,0);
+      this.beam.position.set(0,1.3,.16-len/2);this.beam.rotation.set(-Math.PI/2,0,0);}
+    else{const z=ex==="squat"?-.2:.3;this.sensor.position.set(0,.03,z);this.sensor.rotation.set(0,0,0);
+      this.beam.position.set(0,.03+len/2,z);this.beam.rotation.set(Math.PI,0,0);}
     this.beam.scale.set(1,Math.max(len,0.001),1);this.beam.visible=len>0;
   }
   frame(dt){
-    const T=this.target(),k=1-Math.exp(-dt*14);   // short smoothing only (~70 ms), never invented motion
-    if(this.state.ok){this.cur=mix(this.cur,T,k)}
-    this.apply(this.cur);this.sensorPose();
-    const want=this.state.ok?this.accent:this.grey;this.matBody.color.lerp(want,.15);
-    const ex=this.state.exercise;
-    if(ex==="hang"){this.camera.position.set(2.7,1.6,3.1);this.camera.lookAt(0,1.2,0)}
-    else if(ex==="squat"){this.camera.position.set(2.3,1.2,2.6);this.camera.lookAt(0,0.75,-0.15)}
-    else{this.camera.position.set(1.8,1.05,2.0);this.camera.lookAt(0,0.42,-0.15)}
+    const s=this.state,m=this.sm,k=1-Math.exp(-dt*14);   // ~70 ms smoothing
+    if(s.ok||dt===0){m.p=lerp(m.p,clamp(s.p,0,1),dt?k:1);m.s=lerp(m.s,s.inPos?1:0,dt?1-Math.exp(-dt*6):1);m.band=lerp(m.band,s.band,dt?k:1)}
+    this.pose(this.joints());this.sensorPose();
+    this.mJersey.color.lerp(s.ok?this.accent:this.grey,.15);
+    // camera: preset of the exercise + user orbit, eased
+    const P=CAM[s.exercise],c=this.cam,e=dt?1-Math.exp(-dt*4):1;
+    c.az=lerp(c.az,P.az+this.user.az,e);c.el=lerp(c.el,P.el+this.user.el,e);c.dist=lerp(c.dist,P.dist,e);c.t.lerp(P.t,e);
+    const az=c.az*D2R,el=c.el*D2R;
+    this.camera.position.set(c.t.x+c.dist*Math.cos(el)*Math.cos(az),c.t.y+c.dist*Math.sin(el),c.t.z+c.dist*Math.cos(el)*Math.sin(az));
+    this.camera.lookAt(c.t);
     this.renderer.render(this.scene,this.camera);
   }
 }

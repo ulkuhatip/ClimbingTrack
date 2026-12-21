@@ -70,9 +70,15 @@ CREATE TABLE IF NOT EXISTS user_limits (
 );
 """
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
+class _ClosingConnection(sqlite3.Connection):
+    """`with connect() as c:` commits (or rolls back) AND closes. A plain sqlite3 connection only commits, which
+    leaves the file open: on Windows that locks the database/WAL files (temp test folders could not be deleted)."""
+    def __exit__(self,*exc):
+        try:return super().__exit__(*exc)
+        finally:self.close()
 def connect():
     DB.parent.mkdir(parents=True,exist_ok=True)
-    c=sqlite3.connect(DB,timeout=5)
+    c=sqlite3.connect(DB,timeout=5,factory=_ClosingConnection)
     c.row_factory=sqlite3.Row;c.execute("PRAGMA foreign_keys=ON");c.execute("PRAGMA busy_timeout=5000")
     return c
 def _add_missing_columns(c,table,cols):
@@ -241,6 +247,20 @@ def recent_samples(after_id=0,limit=600):
         if after_id<=0:   # first call: last few seconds only
             m=c.execute("SELECT COALESCE(MAX(id),0) FROM samples").fetchone()[0];after_id=max(0,m-150)
         return [dict(r) for r in c.execute("SELECT id,station_id,device_ms,boot,distance,state FROM samples WHERE id>? ORDER BY id LIMIT ?",(after_id,limit))]
+def sample_rates(seconds=5):
+    """Measurements received per second and station over the last seconds (data-flow indicator on the live page)."""
+    cutoff=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(seconds=seconds)).isoformat()
+    with connect() as c:
+        return {r[0]:round(r[1]/seconds,1) for r in c.execute("SELECT station_id,count(*) FROM samples WHERE received_at>=? GROUP BY station_id",(cutoff,))}
+def dataset_summary():
+    """Set counts per source and exercise (Model Lab). Sources are reported separately, never summed together."""
+    out={}
+    with connect() as c:
+        for src,sets,users,first,last in c.execute("SELECT source,count(*),count(DISTINCT user_id),min(recorded_at),max(recorded_at) FROM sets GROUP BY source"):
+            out[src]={"sets":sets,"users":users,"first":first,"last":last,"per_exercise":{}}
+        for src,ex,n in c.execute("SELECT source,exercise,count(*) FROM sets GROUP BY source,exercise"):
+            out[src]["per_exercise"][ex]=n
+    return out
 def set_row(set_id):
     with connect() as c:
         r=c.execute("SELECT s.*,l.label FROM sets s LEFT JOIN set_labels l ON l.set_id=s.id WHERE s.id=?",(set_id,)).fetchone()

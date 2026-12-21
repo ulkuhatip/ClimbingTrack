@@ -1,6 +1,6 @@
 """Measured rest checks: DB column + migration, flag values, API output, and the USB bridge
 (fake serial port, the same lines the firmware prints: status line with rest=, set JSON with rest_measured)."""
-import json,sqlite3,sys,tempfile,threading,types,urllib.request,runpy,builtins
+import contextlib,json,sqlite3,sys,tempfile,threading,types,urllib.request,runpy,builtins
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
@@ -8,7 +8,7 @@ import db,app
 with tempfile.TemporaryDirectory() as tmp:
     # 1) Migration: a database made before this version (sets without rest_measured) keeps its rows.
     db.DB=Path(tmp)/"old.sqlite";db.init()
-    with sqlite3.connect(db.DB) as c:
+    with contextlib.closing(sqlite3.connect(db.DB)) as c, c:
         c.execute("DROP TABLE sets")
         c.execute("CREATE TABLE sets(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,session_id TEXT NOT NULL,set_index INTEGER NOT NULL,exercise TEXT NOT NULL,target REAL NOT NULL,actual REAL NOT NULL,rest_before_s REAL NOT NULL,source TEXT NOT NULL,recorded_at TEXT NOT NULL,UNIQUE(user_id,session_id,exercise,set_index,source))")
         c.execute("INSERT INTO sets(user_id,session_id,set_index,exercise,target,actual,rest_before_s,source,recorded_at) VALUES('U01','old',1,'pullup',5,5,90,'bench','2026-01-01T00:00:00+00:00')")

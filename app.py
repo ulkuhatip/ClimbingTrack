@@ -30,20 +30,27 @@ def dataframe(mode):
     return pd.DataFrame(db.rows("synthetic" if mode=="demo" else ["sensor","manual"]),columns=db.COLS)
 def train(mode):
     return model.fit(dataframe(mode),mode,ART)
+def model_file(mode,ex):
+    """Path of a TRAINED model. Untrained models never produce a result (no fallback, no default score)."""
+    path=model.model_path(ART,mode,ex)
+    if not path.exists():
+        raise ValueError(f"Model not trained: {'synthetic demo' if mode=='demo' else 'real-data'} model for {ex} does not exist "
+                         f"(train it first; real data needs enough recorded sets). No result is produced.")
+    return path
 def _ex(ex):
     if ex not in model.EXERCISES:raise ValueError("Invalid exercise")
     return ex
 def predict(data):
     mode=data["mode"];ex=_ex(data["exercise"])
     if mode not in MODES:raise ValueError("Invalid mode")
-    return model.predict(dataframe(mode),ART/f"{mode}_{ex}.joblib",data["user"],ex,float(data["target"]),float(data["rest"]),int(data["set_index"]))
+    return model.predict(dataframe(mode),model_file(mode,ex),data["user"],ex,float(data["target"]),float(data["rest"]),int(data["set_index"]))
 def recommend(data):
     mode=data["mode"];ex=_ex(data["exercise"])
     if mode not in MODES:raise ValueError("Invalid mode")
     user=db.check_user_id(data["user"])
     lim={k:float(data[k]) for k in ("min_target","max_target","max_step_pct","min_score")}
     if data.get("save"):db.save_limits(user,ex,**lim)
-    return model.recommend(dataframe(mode),ART/f"{mode}_{ex}.joblib",user,ex,float(data["rest"]),int(data["set_index"]),**lim)
+    return model.recommend(dataframe(mode),model_file(mode,ex),user,ex,float(data["rest"]),int(data["set_index"]),**lim)
 SOURCE_GROUPS={"bench":"bench","synthetic":"synthetic","sensor":"sensor","manual":"manual","real":["sensor","manual"]}
 def _summary(rs):
     if not rs:return {"sets":0}
@@ -89,9 +96,34 @@ def replay(set_id):
     m=json.loads(r["metrics"]) if r.get("metrics") else {}
     return {"set":{k:r[k] for k in ("id","user_id","session_id","set_index","exercise","target","actual","rest_before_s","station_id","source","recorded_at","label")},
             "metrics":m,"cal":m.get("cal"),"samples":samples}
+def model_status(mode):
+    path=ART/f"{mode}_metrics.json"
+    rep=json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {ex:{"trained":model.model_path(ART,mode,ex).exists(),"status":rep.get("models",{}).get(ex,{}).get("status","not trained")}
+            for ex in ("pushup","squat","plank","hang")}
+def dataset():
+    """Model Lab: what data exists, kept per source; whether real data is enough to train."""
+    real=dataframe("real")
+    return {"sources":db.dataset_summary(),"real_readiness":model.readiness(real),"real_sets":int(len(real)),
+            "models":{m:model_status(m) for m in MODES},
+            "rules":{"min_rows":model.MIN_ROWS,"min_users":model.MIN_USERS,"test_size":model.TEST_SIZE},
+            "groups":{"demo":["synthetic"],"real":["sensor","manual"],"not_for_training":["bench"]},
+            "motion_labels":{s:motion_model.label_counts(s) for s in ("bench","sensor")}}
+def coach(mode,user,exercise):
+    """AI Coach: plain statistics of the athlete's history (always) + whether a trained model may answer."""
+    if mode not in MODES:raise ValueError("Invalid mode")
+    _ex(exercise);user=db.check_user_id(user)
+    df=model.validate(dataframe(mode))          # chronological order (oldest first), same as the model uses
+    g=df[(df.user_id==user)&(df.exercise==exercise)]
+    rec=[{"target":float(r.target),"actual":float(r.actual),"rest":float(r.rest_before_s),"recorded_at":r.recorded_at.isoformat()}
+         for r in g.tail(12).itertuples()]
+    return {"mode":mode,"user":user,"name":db.user_name(user),"exercise":exercise,
+            "analysis":model.analyze(df,user,exercise) if len(g) else None,"recent":rec,
+            "model":model_status(mode)[exercise],"readiness":(ready:=model.readiness(df)[exercise]),
+            "data_note":"synthetic" if mode=="demo" else ("real" if ready["ready"] else "insufficient")}
 def live_payload(after):
     st={r["station_id"]:r for r in db.all_live()}
-    now=time.time();stations=[]
+    now=time.time();stations=[];rates=db.sample_rates()
     for i in db.STATIONS:
         r=st.get(i,{"station_id":i})
         age=None
@@ -100,6 +132,7 @@ def live_payload(after):
             except ValueError:age=None
         r["age_s"]=age
         r["connected"]=age is not None and age<2.5 and r.get("status")!="DISCONNECTED"
+        r["rate_hz"]=rates.get(i,0.0)
         stations.append(r)
     return {"stations":stations,"samples":db.recent_samples(after),"server_time":now}
 
@@ -153,6 +186,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path=="/api/history":return self.respond(history(arg("user"),arg("exercise","pushup"),arg("source","synthetic")))
             if url.path=="/api/compare":return self.respond(compare([u for u in arg("users").split(",") if u],arg("exercise","pushup"),arg("source","synthetic")))
             if url.path=="/api/users":return self.respond({"users":db.users()})
+            if url.path=="/api/dataset":return self.respond(dataset())
+            if url.path=="/api/coach":return self.respond(coach(arg("mode","demo"),arg("user"),arg("exercise","pushup")))
             if url.path=="/api/replay/sets":return self.respond({"sets":db.replay_sets(arg("source","bench"))})
             if url.path=="/api/replay":return self.respond(replay(arg("set_id","0")))
             if url.path=="/api/limits":
@@ -161,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
                 mode=arg("mode","demo")
                 if mode not in MODES:raise ValueError("Invalid mode")
                 path=ART/f"{mode}_metrics.json"
-                return self.respond(json.loads(path.read_text()) if path.exists() else {"warning":"Model not trained","models":{}})
+                return self.respond(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"warning":"Model not trained","models":{}})
             if url.path=="/api/motion/metrics":
                 src=arg("source","bench")
                 if src not in ("bench","sensor"):raise ValueError("Invalid source")

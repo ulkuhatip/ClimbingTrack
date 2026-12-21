@@ -12,10 +12,13 @@ py -m venv .venv; .venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python run_tests.py                 # yazılım testleri
 python users.py seed-team           # arkadaşın iki RFID kartı
-python app.py --demo                # http://127.0.0.1:8000
+python app.py --demo                # http://127.0.0.1:8000  (Live Training → "Demo modunu başlat")
 python usb_bridge.py --port COM3 --source bench --quiet   # ESP32 takılıyken, ayrı terminal
 ```
 Firmware: `firmware/climbtrack_duo/climbtrack_duo.ino` (Arduino IDE, kart: Deneyap Kart / Deneyap Kart 1A). İkinci sensör takılı değilse `config.h` içinde `ENABLE_STATION2 0`.
+
+## Panel
+Dört sayfa: **Live Training** (iki istasyonun 3D figürü, tekrar/süre/hedef/dinlenme, bağlantı ve veri akışı, demo modu), **Athletes** (profiller, geçmiş, gelişim, karşılaştırma, replay, RFID kartları), **AI Coach** (kişisel analiz, sonraki set tahmini, sınırlar içinde hedef önerisi ve dayanak açıklaması), **Model Lab** (veri setleri, RF parametreleri, eğitim/test ayrımı, metrikler, confusion matrix, baseline). Demo modu iki sanal sporcuyu tarayıcıda simüle eder; sunucuya ve veri tabanına hiçbir şey yazmaz.
 
 ## Belgeler
 | Dosya | İçerik |
@@ -37,4 +40,4 @@ buzzer     ─┘  millis() durumları                                          
 ```
 
 ## Veri kaynakları (karıştırılmaz)
-`synthetic` (sentetik AI verisi) · `bench` (masaüstü sensör testi) · `sensor` (doğrulanmış gerçek sensör) · `manual` (manuel gerçek kayıt). Model eğitimi ve grafikler her zaman tek kaynak grubunu kullanır. Replay ve 2. model yalnızca `bench`/`sensor` (gerçek sensör örnekleri) kullanır.
+`synthetic` (sentetik AI verisi) · `bench` (masaüstü sensör testi) · `sensor` (doğrulanmış gerçek sensör) · `manual` (manuel gerçek kayıt). Model eğitimi ve grafikler her zaman tek kaynak grubunu kullanır. Replay ve 2. model yalnızca `bench`/`sensor` (gerçek sensör örnekleri) kullanır. Demo modu verisi bunların hiçbiri değildir: yalnızca tarayıcıda yaşar. Gerçek veri yetersizse gerçek veri modeli eğitilmez ve sonuç üretmez; panel bunu açıkça gösterir.

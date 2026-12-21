@@ -1,6 +1,6 @@
 """RFID mapping checks: UID normalisation, card registry, old-DB migration, set ingest by card, HTTP API,
 and the USB bridge reply to a scanned card (fake serial port, no hardware)."""
-import json,sqlite3,sys,tempfile,threading,types,urllib.request,urllib.error,runpy,builtins
+import contextlib,json,sqlite3,sys,tempfile,threading,types,urllib.request,urllib.error,runpy,builtins
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
@@ -8,7 +8,7 @@ import db,app
 with tempfile.TemporaryDirectory() as tmp:
     # 1) Migration: a v0.1 database (users without name/rfid_uid) keeps its rows.
     db.DB=Path(tmp)/"old.sqlite"
-    with sqlite3.connect(db.DB) as c:
+    with contextlib.closing(sqlite3.connect(db.DB)) as c, c:
         c.executescript("CREATE TABLE users(user_id TEXT PRIMARY KEY);CREATE TABLE live_state(id INTEGER PRIMARY KEY CHECK(id=1),distance REAL,reps INTEGER,hang REAL,status TEXT NOT NULL,updated_at TEXT NOT NULL);INSERT INTO users VALUES('U01');")
     db.init();db.init()
     assert db.register_card("a1:b2:0c:d4","U01","Ayşe")["user_id"]=="U01"

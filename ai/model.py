@@ -18,6 +18,11 @@ FEATURES=["target","rest_before_s","set_index","previous_actual","mean_last3","s
 EXERCISES={"pushup","squat","plank","hang","pullup"}
 REP_EXERCISES={"pushup","squat","pullup"}   # target/actual = repetitions; others = seconds in position
 SOURCES={"synthetic","sensor","manual","bench"}
+# Training rules (shown on the Model Lab page). Same numbers as the checks in fit().
+RF_PARAMS=dict(n_estimators=200,max_depth=5,min_samples_leaf=3,random_state=42)
+MIN_ROWS,MIN_USERS,TEST_SIZE=20,4,.30
+FEATURE_TEXT={"target":"aday hedef","rest_before_s":"setten önceki dinlenme (sn)","set_index":"seanstaki set sırası",
+              "previous_actual":"bir önceki setin sonucu","mean_last3":"son 3 setin ortalaması","success_last3":"son 3 setteki başarı oranı"}
 def validate(df):
     missing=set(COLS)-set(df.columns)
     if missing: raise ValueError(f"Missing columns: {missing}")
@@ -51,27 +56,52 @@ def metrics(y,p):
             "f1":round(f1_score(y,h,zero_division=0),3),"brier":round(brier_score_loss(y,p),3),
             # [[TN, FP], [FN, TP]]; rows = true label (0 fail, 1 success), cols = predicted label.
             "confusion_matrix":confusion_matrix(y,h,labels=[0,1]).tolist()}
+def readiness(df):
+    """Per exercise: is there enough data to train? Uses the same rules as fit(); nothing is trained here."""
+    out={}
+    f=feature_rows(validate(df)) if len(df) else pd.DataFrame(columns=["exercise","user_id","label"])
+    for ex in sorted(EXERCISES-{"pullup"}):
+        g=f[f.exercise==ex] if len(f) else f
+        rows,users,classes=int(len(g)),int(g.user_id.nunique()) if len(g) else 0,int(g.label.nunique()) if len(g) else 0
+        missing=[]
+        if rows<MIN_ROWS:missing.append(f"{MIN_ROWS-rows} more usable sets")
+        if users<MIN_USERS:missing.append(f"{MIN_USERS-users} more athletes")
+        if classes<2:missing.append("both outcomes (target reached / missed)")
+        out[ex]={"usable_rows":rows,"users":users,"classes":classes,"ready":not missing,"missing":missing}
+    return out
+def model_path(out,mode,exercise):return Path(out)/f"{mode}_{exercise}.joblib"
 def fit(df, mode, out):
     df=validate(df)
     allowed={"synthetic"} if mode=="demo" else {"sensor","manual"}
     if not set(df.source)<=allowed: raise ValueError(f"Source mismatch for {mode}: {set(df.source)}; do not mix real, bench and synthetic.")
     f=feature_rows(df)
-    if f.empty: raise ValueError("No historical observations.")
-    out.mkdir(parents=True,exist_ok=True)
-    report={"mode":mode,"warning":"Synthetic demonstration only; not evidence of real performance." if mode=="demo" else "Exploratory estimates; small dataset does not establish generalization or calibrated probabilities.","models":{}}
-    for ex in sorted(set(f.exercise)):
-        g=f[f.exercise==ex]
-        if len(g)<20 or g.user_id.nunique()<4 or g.label.nunique()<2:
-            report["models"][ex]={"status":"insufficient data (need >=20 usable rows, >=4 users, both outcome classes; minimum for testing only)"}; continue
+    out=Path(out);out.mkdir(parents=True,exist_ok=True)
+    raw=df
+    report={"mode":mode,"warning":"Synthetic demonstration only; not evidence of real performance." if mode=="demo" else "Exploratory estimates; small dataset does not establish generalization or calibrated probabilities.","models":{},
+            "dataset":{"sets":int(len(raw)),"users":int(raw.user_id.nunique()),"sources":sorted(set(raw.source)),
+                       "per_exercise":{k:int(v) for k,v in raw.exercise.value_counts().items()}},
+            "params":{**RF_PARAMS,"features":FEATURES,"feature_text":FEATURE_TEXT,"split":f"GroupShuffleSplit by athlete, test {int(TEST_SIZE*100)}% (train and test athletes differ)",
+                      "baseline":"DummyClassifier(strategy='prior')","threshold":0.5,
+                      "minimum":f">={MIN_ROWS} usable sets, >={MIN_USERS} athletes, both outcome classes"}}
+    # A model that is not (re)trained now must not answer: remove artifacts from an earlier run.
+    for ex in EXERCISES:
+        old=model_path(out,mode,ex)
+        if old.exists():old.unlink()
+    # Every exercise gets a status, also with no data at all (then nothing is trained and nothing can predict).
+    for ex in sorted((EXERCISES-{"pullup"})|(set(f.exercise) if len(f) else set())):
+        g=f[f.exercise==ex] if len(f) else pd.DataFrame(columns=["user_id","label"])
+        if len(g)<MIN_ROWS or g.user_id.nunique()<MIN_USERS or g.label.nunique()<2:
+            report["models"][ex]={"status":"insufficient data (need >=20 usable rows, >=4 users, both outcome classes; minimum for testing only)",
+                                 "usable_rows":int(len(g)),"users":int(g.user_id.nunique()) if len(g) else 0}; continue
         X=g[FEATURES]; y=g.label
         split=None
-        for tr,te in GroupShuffleSplit(n_splits=20,test_size=.30,random_state=42).split(X,y,g.user_id):
+        for tr,te in GroupShuffleSplit(n_splits=20,test_size=TEST_SIZE,random_state=42).split(X,y,g.user_id):
             if y.iloc[tr].nunique()==2 and y.iloc[te].nunique()==2:
                 split=(tr,te);break
         if split is None:
             report["models"][ex]={"status":"could not create two-class user-disjoint split"};continue
         tr,te=split
-        model=RandomForestClassifier(n_estimators=200,max_depth=5,min_samples_leaf=3,random_state=42)
+        model=RandomForestClassifier(**RF_PARAMS)
         model.fit(X.iloc[tr],y.iloc[tr])
         dummy=DummyClassifier(strategy="prior").fit(X.iloc[tr],y.iloc[tr])
         p=model.predict_proba(X.iloc[te])[:,1]; p0=dummy.predict_proba(X.iloc[te])[:,1]
@@ -79,6 +109,8 @@ def fit(df, mode, out):
         joblib.dump({"model":model,"mode":mode,"exercise":ex,"features":FEATURES},out/f"{mode}_{ex}.joblib")
         report["models"][ex]={"status":"trained","train_rows":len(tr),"test_rows":len(te),
             "train_users":int(g.user_id.iloc[tr].nunique()),"test_users":int(g.user_id.iloc[te].nunique()),
+            "train_success_rate":round(float(y.iloc[tr].mean()),3),"test_success_rate":round(float(y.iloc[te].mean()),3),
+            "feature_importances":{k:round(float(v),3) for k,v in zip(FEATURES,model.feature_importances_)},
             "random_forest":metrics(y.iloc[te],p),"baseline":metrics(y.iloc[te],p0)}
     (out/f"{mode}_metrics.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     return report
@@ -94,7 +126,9 @@ def predict(df,model_path,user,exercise,target,rest,set_index):
     if target<=0 or rest<0 or set_index<1: raise ValueError("Invalid candidate")
     x=pd.DataFrame([[target,rest,set_index,past.actual.iloc[-1],past.actual.mean(),(past.actual>=past.target).mean()]],columns=FEATURES)
     score=_proba(artifact["model"],x)[0]
-    return {"mode":artifact["mode"],"user":user,"exercise":exercise,"target":target,"rest_before_s":rest,"model_score":round(score,3),"note":"Uncalibrated model estimate; not a safe-training prescription. Synthetic demo is not real evidence."}
+    return {"mode":artifact["mode"],"user":user,"exercise":exercise,"target":target,"rest_before_s":rest,"model_score":round(score,3),
+            "inputs":{k:round(float(v),3) for k,v in x.iloc[0].items()},
+            "feature_importances":{k:round(float(v),3) for k,v in zip(FEATURES,artifact["model"].feature_importances_)},"note":"Uncalibrated model estimate; not a safe-training prescription. Synthetic demo is not real evidence."}
 def _proba(m,x):
     p=m.predict_proba(x)
     return [float(v) for v in (p[:,list(m.classes_).index(1)] if 1 in m.classes_ else [0.0]*len(x))]
@@ -135,7 +169,9 @@ def recommend(df,model_path,user,exercise,rest,set_index,min_target,max_target,m
     choice,score=(max(ok,key=lambda t:t[0]) if ok else (cands[0],scores[0]))
     return {"mode":artifact["mode"],"user":user,"exercise":exercise,"unit":"tekrar" if exercise in REP_EXERCISES else "sn",
             "limits":{"min_target":min_target,"max_target":max_target,"max_step_pct":max_step_pct,"min_score":min_score},
-            "analysis":info,"suggested_target":choice,"suggested_score":round(score,3),"meets_min_score":bool(ok),
+            "analysis":info,"inputs":{k:round(float(v),3) for k,v in X.iloc[0].items() if k!="target"},
+            "feature_importances":{k:round(float(v),3) for k,v in zip(FEATURES,artifact["model"].feature_importances_)},
+            "suggested_target":choice,"suggested_score":round(score,3),"meets_min_score":bool(ok),
             "candidates":[{"target":c,"score":round(s,3)} for c,s in zip(cands,scores)],
             "note":("Within your limits only. " if ok else "No candidate reached the minimum score: the lowest allowed target is shown. ")+
                    "Uncalibrated model score; not a safe-training prescription. "+("Synthetic demo model." if artifact["mode"]=="demo" else "Exploratory real-data model.")}

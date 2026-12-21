@@ -6,7 +6,7 @@
 3) Wi-Fi batch ingest (token) and USB duplicates. 4) Replay, comparison, labels, motion model.
 5) AI target suggestion stays inside user limits. 6) LAN viewing: token login, cookie, read-only.
 """
-import json,sqlite3,subprocess,sys,tempfile,threading,types,urllib.request,urllib.error,runpy,builtins,shutil
+import contextlib,json,sqlite3,subprocess,sys,tempfile,threading,types,urllib.request,urllib.error,runpy,builtins,shutil
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
@@ -27,7 +27,7 @@ def regenerate_fixture(tmp):
 with tempfile.TemporaryDirectory() as tmp:
     # ---- 1) migration ----
     db.DB=Path(tmp)/"v1.sqlite"
-    with sqlite3.connect(db.DB) as c:
+    with contextlib.closing(sqlite3.connect(db.DB)) as c, c:
         c.executescript("""CREATE TABLE users(user_id TEXT PRIMARY KEY,name TEXT,rfid_uid TEXT);
         CREATE TABLE sessions(user_id TEXT NOT NULL,session_id TEXT NOT NULL,PRIMARY KEY(user_id,session_id));
         CREATE TABLE sets(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,session_id TEXT NOT NULL,set_index INTEGER NOT NULL CHECK(set_index>0),
