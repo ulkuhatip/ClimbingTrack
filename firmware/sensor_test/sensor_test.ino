@@ -3,7 +3,8 @@
 // HC-SR04: VCC=5V, GND=GND. ECHO -> 1k -> pin, pin -> 2k -> GND (gerilim bolucu ZORUNLU).
 // Bu test pulseIn kullanir (basit olsun diye); asil firmware (climbtrack_duo) kesme ile bloklamadan olcer.
 const int TRIG1=D0, ECHO1=D1;   // Istasyon 1 (GPIO23 / GPIO22)
-const int TRIG2=A4, ECHO2=A3;   // Istasyon 2 (GPIO32 / GPIO35)  - ikinci sensor yoksa "NO_ECHO" yazar
+const int TRIG2=D9, ECHO2=D13;  // Istasyon 2 (GPIO2 / GPIO12) - ikinci sensor yoksa "NO_ECHO" yazar
+// D9 (GPIO2) ve D13 (GPIO12) ESP32 acilis pinleridir: yukleme/acilis sorunlari icin PIN_TABLOSU.md
 float olc(int trig,int echo){
   digitalWrite(trig,LOW); delayMicroseconds(2);
   digitalWrite(trig,HIGH); delayMicroseconds(10); digitalWrite(trig,LOW);

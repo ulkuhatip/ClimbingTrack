@@ -69,12 +69,13 @@ Demo verisinin ayrı tutulması:
 | Kırmızı · "USB köprüsü kapalı" / "Veri akışı kesildi" | Köprü kapatıldı veya veri durdu; 3D figür donar ve griye döner |
 
 ## 5. Donanım: adım 2, ikinci sensör
-1. Güç kesikken ikinci HC-SR04: VCC→5V, GND→GND, TRIG→**A4** (GPIO32), ECHO→**1k/2k bölücü**→**A3** (GPIO35).
+1. Güç kesikken ikinci HC-SR04: VCC→5V, GND→GND, TRIG→**D9** (GPIO2), ECHO→**1k/2k bölücü**→**D13** (GPIO12). Bu bağlantı ekibin fiziksel devresinde iki sensörle test edildi.
+   - ⚠ D9 ve D13 ESP32 **açılış (strapping) pinleridir**. Arduino IDE yüklemede `Failed to connect` / `Wrong boot mode` derse, yükleme sırasında ikinci sensörün TRIG kablosunu çıkarın. Kart açılmıyorsa (`flash read err`, sürekli reset) ECHO hattındaki 2 kΩ'luk GND direncinin takılı olduğunu kontrol edin, 1A kartta SD kart yuvası boş olsun. Ayrıntı ve strapping olmayan yedek pinler (A4/A3): `PIN_TABLOSU.md`.
 2. `sensor_test` ile iki sütunun da ölçtüğünü doğrulayın.
 3. `config.h`: `ENABLE_STATION2 1`, yeniden yükleyin. `"stations":2`.
 4. OLED'de joystick SAĞ/SOL = istasyon seçimi (seçili başlık ters renkli). **RFID kartı daima seçili istasyona atanır.** İkinci kartı okutmadan önce İstasyon 2'yi seçin.
 
-Pin bağlantıları, RFID (SS=D4, RST=D12), OLED (I2C SDA=D10, SCL=D11), joystick (A0, A1, D14) ve buzzer (D15) yapılandırması değiştirilmedi; ayrıntı `PIN_TABLOSU.md`.
+Sensör pinleri: İstasyon 1 TRIG D0 / ECHO D1, İstasyon 2 TRIG D9 / ECHO D13 (`config.h` ve `sensor_test.ino`). RFID (SS=D4, RST=D12), OLED (I2C SDA=D10, SCL=D11), joystick (A0, A1, D14) ve buzzer (D15) yapılandırması değiştirilmedi; ayrıntı `PIN_TABLOSU.md`.
 
 ## 6. Kalibrasyon (her egzersiz ve her istasyon için ayrı)
 Menüde `Kal UST/ALT` (şınav, squat) veya `Kal MIN/MAX` (plank, hang) satırları:

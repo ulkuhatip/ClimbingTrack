@@ -29,7 +29,8 @@ Sentetik model sonuçları (test kullanıcıları eğitimde yok, baseline balanc
 | Özellik | Risk / ne denenmeli |
 |---|---|
 | Kesmeli (interrupt) Echo ölçümü | Simülasyonda doğru. Gerçekte `sensor_test` ile karşılaştırın; değerler aynı olmalı |
-| İkinci HC-SR04 (A4/A3) | Kablolanmadı. Girişim: sensörler birbirine bakarsa yanlış mesafe olabilir |
+| İkinci HC-SR04 (D9/D13) | **Ekip bildirdi:** fiziksel devrede iki HC-SR04 test edildi ve çalışıyor (21.12.2026). Bu oturumda donanım denemesi yapılmadı. Ana firmware'in (`climbtrack_duo`, kesmeli ölçüm) bu pinlerle gerçek kartta çalıştığı, ekibin hangi sketch ile test ettiğine bağlıdır: `sensor_test` ve `climbtrack_duo` ikisiyle de doğrulayın. Girişim: sensörler birbirine bakarsa yanlış mesafe olabilir |
+| D9 (GPIO2) / D13 (GPIO12) açılış pinleri | Soğuk açılış, reset düğmesi, Arduino IDE ile yükleme ve ECHO bölücüsü takılıyken birkaç kez denenmeli. Riskler ve yedek pinler: `PIN_TABLOSU.md` |
 | Echo gerilim bölücü | Arkadaşın devresinde var mı bilinmiyor: **ölçün** |
 | Adafruit OLED çizimi | Ekran düzeni bilgisayarda metin olarak test edildi. Gerçek ekranda taşma / okunabilirlik denenmeli |
 | Joystick yönleri | Modül dönükse `joystick.h` içinde `JOY_SWAP_XY` / `JOY_INVERT_*` |

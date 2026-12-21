@@ -14,8 +14,8 @@
 #include "config.h"
 uint32_t g_ms=0; std::vector<ToneEv> g_tones; SerialT Serial; WireT Wire;
 static int joyX=2048, joyY=2048, joySw=HIGH;
-static std::map<int,float> dist={{22,50},{35,50}};   // echo pini -> taklit mesafe (cm), -1 = yanki yok
-static std::map<int,int> trigOf={{23,22},{32,35}};   // trig pini -> echo pini
+static std::map<int,float> dist={{22,50},{12,50}};   // echo pini -> taklit mesafe (cm), -1 = yanki yok
+static std::map<int,int> trigOf={{23,22},{2,12}};   // trig pini -> echo pini
 static std::map<int,uint32_t> lastTrig; static int trigHigh=-1; static int overlap=0;
 static int echoLevel[64];
 int (*g_analogRead)(int)=[](int p)->int{return p==36?joyX:p==39?joyY:2048;};
@@ -73,14 +73,14 @@ int main(){
   assert(st[0].ex==EX_PUSHUP && st[1].ex==EX_PLANK && st[1].cal[EX_PLANK].b==45 && st[0].target[EX_PUSHUP]==3);
   cmd("S2 CAL 45 12"); assert(saw("\"cmd\":\"CAL\",\"ok\":false"));   // plank bandi min<max olmali
   // ---- 3) Iki istasyon ayni anda ----
-  dist[22]=34; dist[35]=80;
+  dist[22]=34; dist[12]=80;
   size_t m0=Serial.out.size();
   cmd("S1 START"); cmd("S2 START");
   assert(st[0].running()&&st[1].running());
   run(400); assert(st[0].motion.armed);
   // ayni kullanici iki istasyonda olamaz: U01 kartini IST2'ye okut (IST2 calisiyor -> reddedilir)
   card("62685B51"); assert(!strcmp(st[1].user,"U02"));
-  dist[35]=30;                                              // IST2 plank pozisyonu
+  dist[12]=30;                                              // IST2 plank pozisyonu
   pushRep(); pushRep();
   assert(st[0].motion.full==2 && st[1].motion.holding);
   // IST2'nin menusu acikken IST1 saymaya devam eder
@@ -94,7 +94,7 @@ int main(){
   assert(st[0].motion.full==3);
   run(1500);
   // IST2: kopma ve yeniden pozisyon
-  dist[35]=80; run(500); dist[35]=31; run(2000);
+  dist[12]=80; run(500); dist[12]=31; run(2000);
   // ---- 4) Canli mesajlar istasyona ozel ----
   std::string l1=lastOf("live",1,m0), l2=lastOf("live",2,m0);
   std::cout<<"LIVE1: "<<l1<<"\nLIVE2: "<<l2<<"\n";

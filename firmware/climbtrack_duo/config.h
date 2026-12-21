@@ -39,10 +39,10 @@
 #define PIN_BUZZER     D15  // (GPIO27)
 // OLED I2C: kart tanimindaki varsayilan Wire pinleri SDA=D10(GPIO4), SCL=D11(GPIO15) (arkadasin kodu gibi)
 
-// ---------------- Ikinci HC-SR04 (YENI kablolar) ----------------
-#define PIN_TRIG2      A4   // (GPIO32) cikis verebilen, bos, strapping degil, ADC1
-#define PIN_ECHO2      A3   // (GPIO35) SADECE GIRIS: Echo icin ideal. 1k/2k gerilim bolucu ZORUNLU
-// Alternatif (A3/A4 baska ise kullaniliyorsa): TRIG2=DAC1 (GPIO25), ECHO2=DAC2 (GPIO26).
+// ---------------- Ikinci HC-SR04 (fiziksel devrede test edilen baglanti) ----------------
+#define PIN_TRIG2      D9   // (GPIO2)  ACILIS (strapping) PINI: yukleme icin LOW/bosta olmali. Riskler: PIN_TABLOSU.md
+#define PIN_ECHO2      D13  // (GPIO12) ACILIS (strapping) PINI: acilista HIGH olursa kart baslamaz. 1k/2k bolucu ZORUNLU (2k GND'ye: acilista LOW tutar)
+// Acilis sorunu olursa strapping olmayan yedek: TRIG2=A4 (GPIO32), ECHO2=A3 (GPIO35, yalnizca giris).
 
 // ---------------- Olcum zamanlamasi ----------------
 // Sensorler SIRAYLA tetiklenir: her yuva (slot) tek bir sensore aittir; diger sensorun yankisi beklenmez.

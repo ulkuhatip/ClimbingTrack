@@ -26,7 +26,7 @@ inline int digitalPinToInterrupt(int p){return p;}
 inline void noInterrupts(){} inline void interrupts(){}
 inline void (*g_onDigitalWrite)(int,int)=nullptr;
 // Deneyap Kart (v1) pin adlari (resmi cekirdek variants/deneyapkart/pins_arduino.h)
-static const uint8_t D0=23,D1=22,D4=21,D5=19,D6=18,D7=5,D10=4,D11=15,D12=13,D13=12,D14=14,D15=27;
+static const uint8_t D0=23,D1=22,D4=21,D5=19,D6=18,D7=5,D9=2,D10=4,D11=15,D12=13,D13=12,D14=14,D15=27;
 static const uint8_t A0=36,A1=39,A2=34,A3=35,A4=32,A5=33,DAC1=25,DAC2=26;
 static const uint8_t SCK=19,MISO=18,MOSI=5,SS=21;
 struct ToneEv{uint32_t t;int hz;}; extern std::vector<ToneEv> g_tones;
