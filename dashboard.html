@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClimbTrack · Antrenör paneli</title>
+<link rel="stylesheet" href="/static/dashboard.css">
+<script type="module" src="/static/dashboard.js"></script>
+<!-- three.module.min.js: Three.js r160 (MIT), yerel kopya: internet gerekmez -->
+</head><body>
+<header>
+  <div><h1>ClimbTrack</h1><small>AI-Powered Motion Analysis and Remote Training System · 2 istasyon · ESP32 · SQLite · Random Forest</small></div>
+  <div class="hstat"><span id="viewMode" class="badge">yerel</span><span id="clock"></span></div>
+</header>
+<p class="notice"><b>Not:</b> Bu ekran sensör verisine dayalı hareket görselleştirmesidir, gerçek 3D iskelet takibi değildir. Tek ultrasonik sensör yalnızca mesafe ölçer: eklem açısını, vücut formunu veya hangboard yükünü ölçemez. Masada el/karton ile yapılan hareket simülasyondur.</p>
+
+<section class="stations" id="stations">
+  <template id="stationTpl">
+    <article class="station">
+      <div class="shead"><h2 class="sname">İstasyon</h2><span class="conn badge">—</span></div>
+      <div class="who"><strong class="user">Kart bekleniyor</strong><span class="ex badge">—</span><span class="src badge"></span></div>
+      <div class="view"><canvas class="fig"></canvas><div class="overlay"></div><div class="phase"></div></div>
+      <div class="tiles">
+        <div><span>Anlık mesafe</span><strong class="dist">—</strong></div>
+        <div><span class="countLbl">Tekrar (tam · yarım)</span><strong class="count">—</strong></div>
+        <div><span>Hedef</span><strong class="target">—</strong><i class="bar"><b></b></i></div>
+        <div><span class="stateLbl">Durum</span><strong class="state">—</strong></div>
+        <div><span>Set süresi</span><strong class="elapsed">—</strong></div>
+        <div><span>Dinlenme (ölçülen / plan)</span><strong class="rest">—</strong></div>
+      </div>
+      <canvas class="spark" height="90"></canvas>
+      <small class="sparkNote">Son 20 sn mesafe (cm). Kesikli çizgiler: kalibrasyon. Boşluk = geçersiz ölçüm.</small>
+      <div class="lastSet"></div>
+    </article>
+  </template>
+</section>
+
+<section><h2>Antrenman geçmişi · veri tabanı kayıtları</h2>
+  <div class="row"><label>Veri kaynağı<select id="source"><option value="bench">Masaüstü sensör testi (bench)</option><option value="sensor">Doğrulanmış gerçek sensör</option><option value="manual">Gerçek manuel kayıt</option><option value="synthetic">Sentetik AI demosu</option></select></label>
+  <label>İstasyon<select id="stFilter"><option value="">Hepsi</option><option value="1">İstasyon 1</option><option value="2">İstasyon 2</option></select></label></div>
+  <p id="counts"></p>
+  <div class="tablewrap"><table><thead><tr><th>Zaman</th><th>İst.</th><th>Kullanıcı</th><th>Seans</th><th>Set</th><th>Egzersiz</th><th>Hedef</th><th>Ölçülen</th><th>Yarım</th><th>Tekrar süresi</th><th>Tempo</th><th>Mesafe aralığı</th><th>Tutarlılık</th><th>Dinlenme</th><th>Kaynak</th></tr></thead><tbody id="records"></tbody></table></div>
+  <p><small>Ölçülen: şınav/squat = tam tekrar, plank/hang = en uzun kesintisiz pozisyon süresi (sn). Tam/yarım tekrar kalibre edilen mesafe aralığının %90 / %50'sine göre. Dinlenme * = seansın ilk seti (plan değeri).</small></p>
+</section>
+
+<section><h2>Kullanıcılar arası karşılaştırma <span class="badge" id="cmpBadge">SENTETİK</span></h2>
+  <div class="row"><label>Veri kaynağı<select id="cSource"><option value="synthetic">Sentetik AI demosu</option><option value="bench">Masaüstü sensör testi</option><option value="real">Gerçek (sensor + manual)</option></select></label>
+  <label>Egzersiz<select id="cExercise"></select></label><label>Sporcu A<select id="cA"></select></label><label>Sporcu B<select id="cB"></select></label></div>
+  <div class="two"><div class="ucard" id="cmpTable"></div><div class="chartbox"><svg id="cmpChart" viewBox="0 0 720 260" role="img" aria-label="Kullanıcı karşılaştırma grafiği"></svg></div></div>
+</section>
+
+<section><h2>Kullanıcı geçmişi · performans grafiği <span class="badge" id="histBadge">SENTETİK</span></h2>
+  <div class="row"><label>Veri kaynağı<select id="hSource"><option value="synthetic">Sentetik AI demosu</option><option value="real">Gerçek (sensor + manual)</option><option value="bench">Masaüstü sensör testi</option></select></label><label>Kullanıcı<select id="hUser"></select></label><label>Egzersiz<select id="hExercise"></select></label></div>
+  <div class="two"><div class="ucard" id="userCard">Kullanıcı seçilmedi.</div>
+  <div class="chartbox"><div class="legend"><span><i></i>Gerçekleşen</span><span><i class="t"></i>Hedef</span><span><i class="f"></i>Hedef tamamlanmadı</span></div><svg id="chart" viewBox="0 0 720 260" role="img" aria-label="Set bazında hedef ve gerçekleşen performans"></svg><div id="tip"></div></div></div>
+</section>
+
+<section><h2>Antrenman replay</h2>
+  <div class="row"><label>Kaynak<select id="rSource"><option value="bench">Masaüstü sensör testi</option><option value="sensor">Doğrulanmış gerçek sensör</option></select></label>
+  <label class="grow">Kayıtlı set<select id="rSet"></select></label>
+  <button id="rPlay">▶ Oynat</button><label>Hız<select id="rSpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label></div>
+  <div class="replay"><div class="view"><canvas id="rFig" class="fig"></canvas><div class="phase" id="rPhase"></div></div>
+  <div><div class="chartbox"><svg id="rChart" viewBox="0 0 720 240" role="img" aria-label="Mesafe-zaman grafiği"></svg></div>
+  <input type="range" id="rSeek" min="0" max="1000" value="0" aria-label="Replay konumu">
+  <p id="rInfo"></p>
+  <div class="row localOnly"><label>Hareket örüntüsü etiketi (2. ML modeli için)<select id="rLabel"><option value="">— seç —</option><option value="duzgun">düzgün (kontrollü, tam aralık)</option><option value="yarim">yarım hareket</option><option value="hizli">hızlı / aceleci</option><option value="duzensiz">düzensiz</option><option value="kopmali">pozisyondan kopmalı</option></select></label><button id="rSaveLabel">Etiketi kaydet</button><span id="rLabelMsg"></span></div>
+  </div></div>
+  <p><small>Replay, SQLite'a zaman damgasıyla kaydedilen gerçek sensör örneklerini (ESP32 ms) aynı kalibrasyonla yeniden oynatır. Sentetik veride örnek olmadığı için replay yoktur.</small></p>
+</section>
+
+<section><h2>AI: başarı tahmini ve sınırlar içinde hedef önerisi</h2>
+  <p class="warning" id="modeWarning">Sentetik demo; gerçek sporcu doğruluğu veya güvenli antrenman reçetesi değildir.</p>
+  <div class="row"><label>Model<select id="mode"><option value="demo">Sentetik demo</option><option value="real">Gerçek veri modeli</option></select></label><label>Kullanıcı<input id="user" value="D00" size="8"></label><label>Egzersiz<select id="exercise"></select></label><label>Hedef<input id="target" type="number" value="15" min="1" step="1" class="n"></label><label>Dinlenme (sn)<input id="rest" type="number" value="90" min="0" class="n"></label><label>Set<input id="idx" type="number" min="1" value="2" class="n"></label><button id="predict">Tahmin et</button><button id="train" class="localOnly">Modeli eğit</button></div>
+  <p id="result"></p>
+  <h3>Hedef önerisi (kullanıcının belirlediği sınırlar içinde)</h3>
+  <div class="row"><label>En düşük hedef<input id="lMin" type="number" value="8" min="1" class="n"></label><label>En yüksek hedef<input id="lMax" type="number" value="25" min="1" class="n"></label><label>Son hedefe göre en fazla değişim (%)<input id="lStep" type="number" value="15" min="1" max="100" class="n"></label><label>En düşük başarı skoru<input id="lScore" type="number" value="0.6" min="0.3" max="0.95" step="0.05" class="n"></label><label class="chk"><input type="checkbox" id="lSave"> Sınırları kaydet</label><button id="recommend">Hedef öner</button></div>
+  <div class="two"><div class="ucard" id="recCard">Sınırları girip "Hedef öner"e basın.</div><div class="chartbox"><svg id="recChart" viewBox="0 0 720 220" role="img" aria-label="Aday hedeflerin model skorları"></svg></div></div>
+</section>
+
+<section><h2>Model değerlendirme metrikleri</h2><p><small>Kullanıcıya göre ayrılmış test seti (eğitim ve test kullanıcıları farklı). Baseline: eğitim setindeki başarı oranını her sete veren DummyClassifier (prior). Eşik 0.5. Mevcut setin sonucu modele girdi olarak verilmez.</small></p><p class="warning" id="metrics"></p><div class="mgrid" id="metricGrid"></div></section>
+
+<section><h2>2. model: hareket örüntüsü sınıflandırma (gerçek sensör verisi)</h2>
+  <p><small>Yalnızca bench veya sensor kaynağından gelen, replay bölümünde elle etiketlenen setler kullanılır; sentetik veri kullanılmaz, kaynaklar karıştırılmaz. Örüntü mesafe sinyaline aittir, vücut formu değildir.</small></p>
+  <div class="row"><label>Kaynak<select id="mSource"><option value="bench">Masaüstü (bench)</option><option value="sensor">Gerçek sensör</option></select></label><button id="mTrain" class="localOnly">Etiketli setlerle eğit</button></div>
+  <div class="ucard" id="mCard">—</div>
+</section>
+
+<section class="localOnly"><h2>RFID kartları</h2><p id="lastCard">Son okunan kart: —</p>
+  <div class="row"><label>Kart UID<input id="cardUid" placeholder="62685B51" size="12"></label><label>Kullanıcı kodu<input id="cardUser" placeholder="U01" size="8"></label><label>İsim (isteğe bağlı)<input id="cardName" size="16"></label><button id="saveCard">Kartı kaydet</button></div><p id="cardMsg"></p>
+  <div class="tablewrap"><table><thead><tr><th>Kullanıcı</th><th>İsim</th><th>Kart UID</th><th>Gerçek/masaüstü set</th></tr></thead><tbody id="users"></tbody></table></div>
+</section>
+<footer><small>Sınırlar: bkz. README · Gerçek donanımda test edilmemiş özellikler TEST_DURUMU.md içinde listelenir.</small></footer>
+</body></html>

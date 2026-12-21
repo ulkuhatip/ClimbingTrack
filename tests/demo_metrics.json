@@ -1,0 +1,84 @@
+{
+  "mode": "demo",
+  "warning": "Synthetic demonstration only; not evidence of real performance.",
+  "models": {
+    "hang": {
+      "status": "trained",
+      "train_rows": 184,
+      "test_rows": 92,
+      "train_users": 8,
+      "test_users": 4,
+      "random_forest": {
+        "accuracy": 0.707,
+        "balanced_accuracy": 0.699,
+        "f1": 0.63,
+        "brier": 0.208,
+        "confusion_matrix": [
+          [
+            42,
+            6
+          ],
+          [
+            21,
+            23
+          ]
+        ]
+      },
+      "baseline": {
+        "accuracy": 0.522,
+        "balanced_accuracy": 0.5,
+        "f1": 0.0,
+        "brier": 0.251,
+        "confusion_matrix": [
+          [
+            48,
+            0
+          ],
+          [
+            44,
+            0
+          ]
+        ]
+      }
+    },
+    "pullup": {
+      "status": "trained",
+      "train_rows": 184,
+      "test_rows": 92,
+      "train_users": 8,
+      "test_users": 4,
+      "random_forest": {
+        "accuracy": 0.674,
+        "balanced_accuracy": 0.639,
+        "f1": 0.758,
+        "brier": 0.192,
+        "confusion_matrix": [
+          [
+            15,
+            25
+          ],
+          [
+            5,
+            47
+          ]
+        ]
+      },
+      "baseline": {
+        "accuracy": 0.565,
+        "balanced_accuracy": 0.5,
+        "f1": 0.722,
+        "brier": 0.247,
+        "confusion_matrix": [
+          [
+            0,
+            40
+          ],
+          [
+            0,
+            52
+          ]
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+test_id,module,reference,observed,error,pass_notes
+1,HC-SR04,20 cm,,,
+2,HC-SR04,40 cm,,,
+3,HC-SR04,60 cm,,,
+4,pullup simulation,10 cycles,,,
+5,hang pose simulation,5 seconds,,,
+6,RFID,2 distinct cards,,,
+7,OLED,both modes,,,
+8,Wi-Fi,record received,,,

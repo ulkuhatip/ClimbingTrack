@@ -1,0 +1,40 @@
+# Test durumu: ne doğrulandı, ne doğrulanmadı
+
+Tarih: 21.12.2026. **Bu paketin hiçbir parçası henüz gerçek Deneyap Kart'a yüklenip denenmedi.** Aşağıdaki "doğrulandı" satırları yazılım testleri ve derleme kontrolleridir.
+
+## Doğrulandı (bilgisayarda)
+| Kontrol | Nasıl | Sonuç |
+|---|---|---|
+| Firmware ESP32 için derleniyor | arduino-cli, esp32 çekirdeği 3.0.7, kart `deneyapkart` ve `deneyapkart1A`; Adafruit SSD1306 2.5.18, GFX 2.0.1, MFRC522 1.4.12 | 2 istasyon: %29 flash, %8 RAM. Tek istasyon (`ENABLE_STATION2 0`): derlendi. Wi-Fi açık: %86 flash, derlendi. `sensor_test` ve arkadaşın orijinal kodu: derlendi |
+| Hareket analizi | `tests/motion_test.cpp` | tam/yarım tekrar, ters kalibrasyon (sensör üstte), parazit, yankı yok, kesinti, çok hızlı hareket, tutarlılık, plank/hang süreleri, kopma sayısı |
+| İki istasyonlu firmware simülasyonu | `tests/duo_sim.cpp`: gerçek `climbtrack_duo.ino`, taklit Arduino + taklit kesmeli iki HC-SR04 + taklit joystick/RFID | kart atama, aynı sporcu iki istasyonda olamaz, eş zamanlı şınav + plank, menü açıkken diğer istasyon saymaya devam ediyor, geçersiz ölçüm sayılmıyor, doğru istasyon/kullanıcıya set JSON, ölçülen dinlenme, sensör kopması → geçersiz set, iki sensör hiç aynı yuvada tetiklenmedi |
+| Uçtan uca yazılım zinciri | `tests/test_duo.py`: firmware simülasyonunun JSON çıktısı → gerçek `usb_bridge.py` → SQLite → API | iki istasyonun setleri, canlı satırları ve örnekleri karışmıyor; replay doğru istasyonun mesafelerini veriyor; Wi-Fi batch + USB tekrarı tek kayıt; LAN token/çerez/salt okunur |
+| AI | `tests/test_app.py`, `test_duo.py` | 4 egzersiz için ayrı RF, kullanıcıya göre ayrık test, baseline, confusion matrix; öneri sınır dışına çıkmıyor; hareket modeli az veriyle eğitmeyi reddediyor |
+| Eski sürüm uyumu | `test_rest.py`, `test_rfid.py`, eski firmware testleri | eski veri tabanı göçü, eski tek istasyon mesajları ve RFID cevapları çalışıyor |
+| Panel | Headless Chrome + sahte iki istasyon akışı (`tests/panel_feed_sim.py`) | iki 3D model ölçüme göre hareket ediyor, sparkline, replay, karşılaştırma, metrikler; konsol hatası yok |
+
+Tümünü çalıştırmak: `python run_tests.py` (son çalıştırma: 10/10 geçti).
+
+Sentetik model sonuçları (test kullanıcıları eğitimde yok, baseline balanced accuracy %50): şınav %60, squat %73, plank %64, hangboard %68 balanced accuracy. **Sentetik veridir, gerçek performans kanıtı değildir.**
+
+## Gerçek donanımda test EDİLMEDİ
+| Özellik | Risk / ne denenmeli |
+|---|---|
+| Kesmeli (interrupt) Echo ölçümü | Simülasyonda doğru. Gerçekte `sensor_test` ile karşılaştırın; değerler aynı olmalı |
+| İkinci HC-SR04 (A4/A3) | Kablolanmadı. Girişim: sensörler birbirine bakarsa yanlış mesafe olabilir |
+| Echo gerilim bölücü | Arkadaşın devresinde var mı bilinmiyor: **ölçün** |
+| Adafruit OLED çizimi | Ekran düzeni bilgisayarda metin olarak test edildi. Gerçek ekranda taşma / okunabilirlik denenmeli |
+| Joystick yönleri | Modül dönükse `joystick.h` içinde `JOY_SWAP_XY` / `JOY_INVERT_*` |
+| Aktif buzzer desenleri | Arkadaşın kodu aktif buzzer gibi kullanıyor; pasifse `BUZZER_PASSIVE 1` |
+| RFID + RGB LED (1A, GPIO13) | Kısa LED titremesi beklenir |
+| Wi-Fi görevi (FreeRTOS, çekirdek 0) | Derlendi, hiç çalıştırılmadı. Okul ağı cihazları ayırıyorsa (client isolation) telefon hotspot'u kullanın |
+| Gerçek sporcuyla şınav/squat/plank/hangboard | Hiç denenmedi. Varsayılan kalibrasyonlar tahmindir |
+| Panelin telefonda görünümü | Masaüstü Chrome'da denendi |
+| Uzun süreli çalışma | Saatlerce akış, SQLite büyümesi denenmedi (set dışı örnekler 10 dk sonra silinir) |
+
+## Bilinen sınırlamalar (tasarım gereği)
+- Tek ultrasonik sensör yalnızca en yakın yüzeye mesafeyi ölçer. Eklem açısı, vücut formu, kalça düşmesi, hangboard yükü **ölçülmez**.
+- Hangboard modu bir **pozisyon vekil ölçümüdür**: sporcunun bir mesafe bandında bulunması asılı olduğunu kanıtlamaz.
+- 3D model iskelet takibi değildir: egzersize göre seçilen hazır bir pozun, ölçülen mesafe ve kalibrasyonla hesaplanan tek bir orana göre çizimidir.
+- AI skoru kalibre olasılık veya antrenman reçetesi değildir. Hedef önerisi yalnızca kullanıcının girdiği sınırlar içindedir.
+- LAN erişimi düz HTTP'dir (şifrelenmez); yalnızca güvenilir hotspot'ta kullanın.

@@ -1,0 +1,6 @@
+// Copy to wifi_config.h only for trusted local hotspot; do not commit credentials.
+#pragma once
+#define WIFI_SSID "YOUR_HOTSPOT"
+#define WIFI_PASSWORD "YOUR_PASSWORD"
+#define CLIMBTRACK_URL "http://192.168.1.10:8000/api/ingest"
+#define CLIMBTRACK_TOKEN "YOUR_RANDOM_LOCAL_DEMO_TOKEN"

@@ -1,0 +1,8 @@
+// wifi_config.h olarak kopyalayin (git'e EKLEMEYIN). Sadece guvendiginiz yerel hotspot icin.
+// config.h icinde ENABLE_WIFI 1 yapin.
+#pragma once
+#define WIFI_SSID "HOTSPOT_ADI"
+#define WIFI_PASSWORD "HOTSPOT_SIFRESI"
+// PC'nin hotspot'taki IP adresi (Windows: ipconfig). Sunucu: python app.py --lan  (CLIMBTRACK_TOKEN ayarli)
+#define CLIMBTRACK_URL "http://192.168.137.1:8000/api/ingest"
+#define CLIMBTRACK_TOKEN "PC_DEKI_CLIMBTRACK_TOKEN_ILE_AYNI"
