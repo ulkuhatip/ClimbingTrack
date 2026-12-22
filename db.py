@@ -68,6 +68,58 @@ CREATE TABLE IF NOT EXISTS user_limits (
   max_step_pct REAL NOT NULL, min_score REAL NOT NULL, updated_at TEXT NOT NULL,
   PRIMARY KEY(user_id,exercise)
 );
+-- ===== Training plans, target changes, approvals (planner.py) =====
+-- mode = which history the plan is based on: demo (synthetic), bench (desk tests), real (sensor+manual). Never mixed.
+CREATE TABLE IF NOT EXISTS programs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(user_id),
+  station_id INTEGER NOT NULL CHECK(station_id IN (1,2)),
+  mode TEXT NOT NULL CHECK(mode IN ('demo','bench','real')),
+  status TEXT NOT NULL CHECK(status IN ('proposed','active','rejected','completed','cancelled')),
+  limits TEXT NOT NULL, basis TEXT NOT NULL,          -- JSON: user limits / where the numbers came from
+  created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS programs_user ON programs(user_id,status);
+CREATE TABLE IF NOT EXISTS program_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  program_id INTEGER NOT NULL REFERENCES programs(id),
+  seq INTEGER NOT NULL, exercise TEXT NOT NULL CHECK(exercise IN ('pushup','squat','plank','hang')),
+  set_no INTEGER NOT NULL, set_total INTEGER NOT NULL,
+  target REAL NOT NULL CHECK(target>0), rest_s REAL NOT NULL CHECK(rest_s>=0),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','met','missed')),
+  result_set_id INTEGER REFERENCES sets(id), device_target REAL, actual REAL, result_source TEXT, completed_at TEXT,
+  UNIQUE(program_id,seq)
+);
+-- One offer = one thing the athlete decides on (or an already approved target to pass to the device).
+CREATE TABLE IF NOT EXISTS target_offers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  program_id INTEGER NOT NULL REFERENCES programs(id), item_id INTEGER NOT NULL REFERENCES program_items(id),
+  kind TEXT NOT NULL CHECK(kind IN ('program','change','next')),
+  user_id TEXT NOT NULL, exercise TEXT NOT NULL, station_id INTEGER NOT NULL CHECK(station_id IN (1,2)),
+  target REAL NOT NULL, rest_s REAL NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected','superseded')),
+  created_at TEXT NOT NULL, decided_at TEXT,
+  -- device delivery. *_boot = boot id of the ESP32 that confirmed it: after a reboot it is sent again.
+  shown_boot TEXT, applied_boot TEXT, cancelled INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0, sent_at REAL, device_msg TEXT
+);
+CREATE INDEX IF NOT EXISTS offers_station ON target_offers(station_id,user_id,status);
+-- Target change history: what a 'change' offer would alter, item by item.
+CREATE TABLE IF NOT EXISTS target_changes (
+  offer_id INTEGER NOT NULL REFERENCES target_offers(id), item_id INTEGER NOT NULL REFERENCES program_items(id),
+  old_target REAL NOT NULL, new_target REAL NOT NULL, old_rest_s REAL NOT NULL, new_rest_s REAL NOT NULL,
+  PRIMARY KEY(offer_id,item_id)
+);
+-- Audit log of user decisions.
+CREATE TABLE IF NOT EXISTS approvals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, offer_id INTEGER NOT NULL REFERENCES target_offers(id),
+  user_id TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('accept','reject')),
+  via TEXT NOT NULL CHECK(via IN ('web','device')), decided_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_limits (
+  user_id TEXT NOT NULL, exercise TEXT NOT NULL, limits TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY(user_id,exercise)
+);
 """
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 class _ClosingConnection(sqlite3.Connection):
@@ -99,7 +151,20 @@ def _migrate(c):
         keep=[k for k in have if k in ("id",*COLS,"rest_measured")]
         c.execute(f"INSERT INTO sets ({','.join(keep)}) SELECT {','.join(keep)} FROM sets_v1")
         c.execute("DROP TABLE sets_v1")
+def _backup_before_upgrade():
+    """Copy an existing database next to itself before the plan/account tables are added for the first time."""
+    if not DB.exists() or DB.stat().st_size==0:return None
+    with connect() as c:
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not tables or "programs" in tables:return None
+        path=DB.with_name(f"{DB.stem}.yedek-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}.sqlite")
+        dst=sqlite3.connect(path)
+        try:c.backup(dst)
+        finally:dst.close()
+    return path
 def init():
+    backup=_backup_before_upgrade()
+    if backup:print("Veri tabani guncellenmeden once yedeklendi:",backup.name)
     with connect() as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("PRAGMA foreign_keys=OFF")
@@ -170,6 +235,19 @@ def insert(d,source):
 def import_demo():
     with (ROOT/"data"/"demo.csv").open(newline="",encoding="utf-8") as f:
         return sum(insert(r,"synthetic") for r in csv.DictReader(f))
+PLAN_METRICS=("full_reps","half_reps","rejected_reps","rep_time_mean_s","rom_mean_cm","consistency","hold_breaks","hold_stability_cm")
+def import_demo_plan():
+    """Synthetic athletes P00.. with motion metrics (ai/generate_plan_demo.py), for the capacity regressor. One transaction."""
+    n=0
+    with (ROOT/"data"/"demo_plan.csv").open(newline="",encoding="utf-8") as f,connect() as c:
+        cols=COLS+EXTRA
+        for r in csv.DictReader(f):
+            m={k:float(r[k]) for k in PLAN_METRICS if r[k]!=""}
+            x=normalize({**{k:r[k] for k in COLS},"metrics":m or None},"synthetic")
+            c.execute("INSERT OR IGNORE INTO users(user_id) VALUES (?)",(x["user_id"],))
+            c.execute("INSERT OR IGNORE INTO sessions VALUES(?,?)",(x["user_id"],x["session_id"]))
+            n+=c.execute(f"INSERT OR IGNORE INTO sets ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})",[x[k] for k in cols]).rowcount
+    return n
 def rows(source=None,limit=None,extra=False):
     sql="SELECT "+",".join(COLS+(EXTRA if extra else []))+" FROM sets"; params=[]
     if source is not None:
@@ -185,6 +263,8 @@ def source_users(source):
     ss=_sources(source)
     sql="SELECT s.user_id,u.name,count(*) AS sets FROM sets s LEFT JOIN users u ON u.user_id=s.user_id WHERE s.source IN ("+",".join("?" for _ in ss)+") GROUP BY s.user_id ORDER BY s.user_id"
     with connect() as c:return [dict(r) for r in c.execute(sql,ss)]
+def user_exists(user_id):
+    with connect() as c:return c.execute("SELECT 1 FROM users WHERE user_id=?",(str(user_id),)).fetchone() is not None
 def user_name(user_id):
     with connect() as c:
         r=c.execute("SELECT name FROM users WHERE user_id=?",(user_id,)).fetchone()
@@ -265,6 +345,11 @@ def set_row(set_id):
     with connect() as c:
         r=c.execute("SELECT s.*,l.label FROM sets s LEFT JOIN set_labels l ON l.set_id=s.id WHERE s.id=?",(set_id,)).fetchone()
         return dict(r) if r else None
+def find_set(r,source):
+    """Row id of a stored set by its unique key."""
+    with connect() as c:
+        x=c.execute("SELECT * FROM sets WHERE user_id=? AND session_id=? AND exercise=? AND set_index=? AND source=?",(r["user_id"],r["session_id"],r["exercise"],int(r["set_index"]),source)).fetchone()
+        return dict(x) if x else None
 def set_samples(r):
     """Samples of one completed set: same source, user, session, exercise, set index and station."""
     src=r["source"]
@@ -273,13 +358,13 @@ def set_samples(r):
     p=[src,r["user_id"],r["session_id"],r["exercise"],r["set_index"]]
     if r.get("station_id"):sql+=" AND station_id=?";p.append(r["station_id"])
     with connect() as c:return [dict(x) for x in c.execute(sql+" ORDER BY boot,device_ms",p)]
-def replay_sets(source,limit=60):
+def replay_sets(source,limit=60,user=None):
     if source not in ("bench","sensor"):raise ValueError("Replay exists only for bench/sensor records")
     sql="""SELECT s.id,s.user_id,s.session_id,s.set_index,s.exercise,s.target,s.actual,s.station_id,s.recorded_at,s.source,l.label,
       (SELECT count(*) FROM samples m WHERE m.source=s.source AND m.user_id=s.user_id AND m.session_id=s.session_id AND m.exercise=s.exercise
          AND m.set_index=s.set_index AND m.state='RUN' AND (s.station_id IS NULL OR m.station_id=s.station_id)) AS n_samples
-      FROM sets s LEFT JOIN set_labels l ON l.set_id=s.id WHERE s.source=? ORDER BY s.recorded_at DESC,s.id DESC LIMIT ?"""
-    with connect() as c:return [dict(r) for r in c.execute(sql,(source,limit)) if r["n_samples"]>0]
+      FROM sets s LEFT JOIN set_labels l ON l.set_id=s.id WHERE s.source=? AND (? IS NULL OR s.user_id=?) ORDER BY s.recorded_at DESC,s.id DESC LIMIT ?"""
+    with connect() as c:return [dict(r) for r in c.execute(sql,(source,user,user,limit)) if r["n_samples"]>0]
 def label_set(set_id,label):
     if label not in LABELS:raise ValueError("Invalid label")
     r=set_row(int(set_id))

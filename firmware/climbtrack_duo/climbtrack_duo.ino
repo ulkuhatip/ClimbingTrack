@@ -19,6 +19,7 @@
 #include "joystick.h"
 #include "rfid_reader.h"
 #include "net.h"
+#include "plan_link.h"   // antrenman plani onerileri (KOMUT_PROTOKOLU.md)
 #include "ui.h"
 
 #define FW_VERSION "climbtrack-duo 1.0"
@@ -145,6 +146,7 @@ static void command(char* line){
   uint32_t now=millis();
   if(!strcmp(line,"HELP")){help();return;}
   if(!strcmp(line,"STATUS")){for(uint8_t i=0;i<NST;i++)st[i].sendLive(now);return;}
+  if(planCommand(line))return;   // OFFER / APPLY / OFFERCANCEL
   int n; char a[40],b2[40],rest[64];
   if(sscanf(line,"SEL %d",&n)==1){if(n>=1&&n<=NST){ui.sel=n-1;ack(n,"SEL",true,"");}else ack(n,"SEL",false,"no such station");return;}
   if(!strncmp(line,"CARDUNKNOWN ",12)){
@@ -235,6 +237,7 @@ void loop(){
   uint32_t now=millis();
   readSerial();
   char cmd[96]; while(netPollCommand(cmd,sizeof cmd))command(cmd);
+  planLoop(now);
 
   // 1) Olcum: sirali tetikleme, sonuc sahibine gider. Menu/ekran bunu durdurmaz.
   uint8_t ch; float cm; uint32_t at;

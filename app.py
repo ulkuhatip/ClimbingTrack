@@ -12,9 +12,9 @@ import argparse,base64,datetime,hashlib,hmac,json,os,re,secrets,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse,parse_qs
-import db,ingest
+import db,ingest,planner
 import pandas as pd
-from ai import model,motion_model
+from ai import capacity_model,model,motion_model
 ROOT=Path(__file__).resolve().parent
 ART=ROOT/"artifacts"
 STATIC=ROOT/"static"
@@ -51,7 +51,24 @@ def parse_session_cookie(cookie_header):
 def dataframe(mode):
     return pd.DataFrame(db.rows("synthetic" if mode=="demo" else ["sensor","manual"]),columns=db.COLS)
 def train(mode):
-    return model.fit(dataframe(mode),mode,ART)
+    df=dataframe(mode)
+    # The demo classifier keeps its own data set (demo.csv, D..). demo_plan.csv (P..) belongs to the capacity regressor.
+    if mode=="demo":df=df[df.user_id.str.startswith("D")]
+    return model.fit(df,mode,ART)
+def train_capacity(mode):
+    if mode not in MODES:raise ValueError("Invalid mode")
+    return capacity_model.fit(capacity_model.load_rows(mode),mode,ART)
+def capacity_metrics(mode):
+    if mode not in MODES:raise ValueError("Invalid mode")
+    path=ART/f"capacity_{mode}_metrics.json"
+    return {**(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"mode":mode,"models":{}}),"labels":capacity_model.LABELS}
+def capacity_now(user,mode):
+    if mode not in planner.MODES:raise ValueError("Invalid mode")
+    out={}
+    for e,l in planner.get_limits(user).items():
+        c=planner.capacity(user,e,mode,[((l["min_rest_s"]+l["max_rest_s"])/2,1)])
+        out[e]={"basis":c["basis"],"note":c["note"],"n_history":c["n_history"],"estimate":c["estimates"][0]}
+    return {"mode":mode,"exercises":out}
 def model_file(mode,ex):
     """Path of a TRAINED model. Untrained models never produce a result (no fallback, no default score)."""
     path=model.model_path(ART,mode,ex)
@@ -177,6 +194,9 @@ class Handler(BaseHTTPRequestHandler):
     server_version="ClimbTrack"
     def log_message(self,fmt,*args):pass
     def is_local(self):return self.client_address[0] in ("127.0.0.1","::1")
+    def same_origin(self):
+        o=self.headers.get("Origin")
+        return o is None or urlparse(o).netloc==self.headers.get("Host","")
     def has_lan_cookie(self):
         if not TOKEN:return False
         for part in self.headers.get("Cookie","").split(";"):
@@ -274,6 +294,22 @@ class Handler(BaseHTTPRequestHandler):
             if url.path=="/api/limits":
                 if ath is not None and arg("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
                 return self.respond({"limits":db.get_limits(db.check_user_id(arg("user")),_ex(arg("exercise","pushup")))})
+            if url.path=="/api/plans":
+                if ath is not None:return self.respond({"programs":planner.programs(ath)})
+                u=arg("user");return self.respond({"programs":planner.programs(db.check_user_id(u) if u else None)})
+            if url.path=="/api/plans/limits":
+                if ath is not None:
+                    if arg("user") and arg("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                    return self.respond({"limits":planner.get_limits(ath)})
+                return self.respond({"limits":planner.get_limits(db.check_user_id(arg("user")))})
+            if url.path=="/api/capacity":
+                if ath is not None:
+                    if arg("user") and arg("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                    return self.respond(capacity_now(ath,arg("mode","demo")))
+                return self.respond(capacity_now(db.check_user_id(arg("user")),arg("mode","demo")))
+            if url.path=="/api/capacity/metrics":
+                if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
+                return self.respond(capacity_metrics(arg("mode","demo")))
             if url.path=="/api/metrics":
                 if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
                 mode=arg("mode","demo")
@@ -293,6 +329,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path=urlparse(self.path).path
         ath=self.athlete_id()
+        s=self.session()
+        if path!="/api/ingest" and not self.same_origin():
+            return self.respond({"error":"Yetki yok"},403)
         if path=="/api/logout":
             return self.respond({"ok":True},200,extra={"Set-Cookie":f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
         if path=="/api/ingest":
@@ -300,7 +339,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({"error":"Unauthorized"},403)
         elif path=="/api/login":
             pass
-        elif ath is not None and path in ("/api/predict","/api/recommend"):
+        elif ath is not None and path in ("/api/predict","/api/recommend","/api/plans","/api/plans/decide","/api/plans/cancel","/api/plans/resend"):
+            pass
+        elif s and s["r"]=="coach" and path in ("/api/predict","/api/recommend","/api/plans","/api/plans/cancel","/api/plans/resend"):
             pass
         elif not self.is_local():
             return self.respond({"error":"Read-only from other devices: changes only on the dashboard PC"},403)
@@ -309,6 +350,7 @@ class Handler(BaseHTTPRequestHandler):
             limit=65536 if path=="/api/ingest" else 8192
             if length<1 or length>limit:raise ValueError("Invalid request size")
             d=json.loads(self.rfile.read(length))
+            if path!="/api/ingest" and not isinstance(d,dict):raise ValueError("Invalid request")
             if path=="/api/login":
                 u=db.authenticate(d.get("user_id",""),d.get("password","")) if isinstance(d,dict) else None
                 if not u:
@@ -327,9 +369,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(predict(d))
             if path=="/api/recommend":
                 if ath is not None and d.get("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                if d.get("save") and not self.is_local():return self.respond({"error":"Bu işlem yalnızca panel bilgisayarında yapılabilir"},403)
                 return self.respond(recommend(d))
-            if ath is not None and path in ("/api/users","/api/label","/api/train","/api/motion/train"):
+            if path=="/api/plans":
+                if ath is not None:
+                    return self.respond(planner.create_program(ath,d["station_id"],d["mode"],d["limits"],ath))
+                u=db.check_user_id(d["user"])
+                if not db.user_exists(u):raise ValueError("Sporcu bulunamadı")
+                actor=self.effective_role()[1] or "coach"
+                return self.respond(planner.create_program(u,d["station_id"],d["mode"],d["limits"],actor))
+            if path=="/api/plans/decide":
+                if ath is None:return self.respond({"error":"Yalnızca sporcu kendi önerisini onaylayabilir"},403)
+                planner.decide(d["offer_id"],d["decision"],ath,"web")
+                return self.respond({"programs":planner.programs(ath)})
+            if path=="/api/plans/cancel":
+                if ath is not None:return self.respond(planner.cancel_program(d["program_id"],ath))
+                return self.respond(planner.cancel_program(d["program_id"]))
+            if path=="/api/plans/resend":
+                if ath is not None:return self.respond(planner.resend(d["program_id"],ath))
+                return self.respond(planner.resend(d["program_id"]))
+            if ath is not None and path in ("/api/users","/api/label","/api/train","/api/motion/train","/api/capacity/train"):
                 return self.respond({"error":"Bu işlem yalnızca antrenör içindir"},403)
+            if path=="/api/capacity/train":
+                return self.respond(train_capacity(d.get("mode")))
             if path=="/api/users":
                 return self.respond({"user":db.register_card(d["rfid_uid"],d["user_id"],d.get("name") or None,password=d.get("password") or None)})
             if path=="/api/label":
@@ -361,10 +423,13 @@ def main():
     a=p.parse_args();db.init();db.ensure_default_coach();INGEST_SOURCE=a.ingest_source
     if a.demo:
         print("Synthetic rows imported:",db.import_demo(),flush=True)
+        print("Synthetic plan rows imported:",db.import_demo_plan(),flush=True)
         for u in db.source_users("synthetic"):db.ensure_athlete_password(u["user_id"],"1234")
         for uid in ("U01","U02"):db.ensure_athlete_password(uid,"1234")
         print("Training explicitly marked DEMO models...",flush=True);r=train("demo")
         print(json.dumps({k:v.get("status") for k,v in r["models"].items()}),flush=True)
+        print("Training DEMO capacity models (Random Forest Regressor)...",flush=True);rc=train_capacity("demo")
+        print(json.dumps({k:v.get("status") for k,v in rc["models"].items()}),flush=True)
     if a.lan and len(TOKEN)<12:p.error("Set CLIMBTRACK_TOKEN (at least 12 characters) before using --lan")
     host="0.0.0.0" if a.lan else "127.0.0.1"
     print(f"Open http://127.0.0.1:{a.port} — SQLite: {db.DB}",flush=True)

@@ -2,6 +2,7 @@
 // Real values come only from the local API. Demo mode values come from demo.js (browser only, never sent to the server).
 import {Figure} from "./figure.js";
 import {VirtualAthlete} from "./demo.js";
+import {initPlans,loadPlansPage,loadCapacity,pollPlans,resetPlans} from "./plans.js";
 const $=id=>document.getElementById(id);
 const EXN={pushup:"Şınav",squat:"Squat",plank:"Plank",hang:"Hangboard",pullup:"Barfiks (eski kayıt)"};
 const EXERCISES=["pushup","squat","plank","hang"];
@@ -28,11 +29,12 @@ exOpts("demoExA",false);exOpts("demoExB",false);$("demoExB").value="plank";
 setInterval(()=>{$("clock").textContent=new Date().toLocaleTimeString("tr-TR")},1000);
 
 // ---------------- Routing ----------------
-const PAGES=["live","athletes","coach","lab"];let page="live";
+const PAGES=["live","athletes","coach","plans","lab"];let page="live";
 let auth={authenticated:false,user_id:null,role:null,name:null,local:true};
 let timers=[];
 const isCoach=()=>auth.role!=="athlete";
 const isAthlete=()=>auth.role==="athlete";
+initPlans({api,getAuth:()=>auth,isCoach,isAthlete});
 function route(){
   let req=PAGES.includes(location.hash.slice(1))?location.hash.slice(1):"live";
   if(isAthlete()&&req==="lab"){req="athletes";location.hash="athletes";}
@@ -41,7 +43,7 @@ function route(){
   document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("active",a.dataset.page===page));
   requestAnimationFrame(()=>{if(page==="live")stations.forEach(s=>s.fig.resize());if(page==="athletes")replay.fig.resize()});
   if(!auth.authenticated)return;
-  if(page==="coach")loadCoach();if(page==="lab"&&isCoach())loadLab();
+  if(page==="coach")loadCoach();if(page==="plans")loadPlansPage();if(page==="lab"&&isCoach())loadLab();
 }
 window.addEventListener("hashchange",route);
 
@@ -393,7 +395,7 @@ function cmTable(cm,title,labels=["başarısız","başarılı"]){const t=el("tab
 async function loadDataset(){try{const x=await api("/api/dataset"),S=x.sources;
   const card=(src,title,tag,note)=>{const d=el("div",{class:"src"}),s=S[src]||{sets:0,users:0,per_exercise:{}};
     d.append(el("span",{class:"tag "+tag},title),el("b",{},s.sets),el("small",{},s.users+" sporcu · "+EXERCISES.map(e=>EXN[e]+" "+(s.per_exercise[e]||0)).join(" · ")),el("small",{},note));return d};
-  $("sources").replaceChildren(card("synthetic","SENTETİK","sim","Demo modeli bununla eğitilir"),card("sensor","GERÇEK SENSÖR","real","Gerçek model"),card("manual","GERÇEK MANUEL","real","Gerçek model"),card("bench","MASAÜSTÜ TEST","","AI modeline girmez (replay, 2. model)"));
+  $("sources").replaceChildren(card("synthetic","SENTETİK","sim","Yalnızca demo modelleri (D: başarı skoru, P: kapasite)"),card("sensor","GERÇEK SENSÖR","real","Gerçek model"),card("manual","GERÇEK MANUEL","real","Gerçek model"),card("bench","MASAÜSTÜ TEST","","AI modeline girmez (replay, 2. model)"));
   const r=el("div",{class:"ready"});
   for(const e of EXERCISES){const R=x.real_readiness[e],ok=R.ready;
     r.append(el("span",{class:"chip "+(ok?"ok":"bad")},ok?"Yeterli":"Yetersiz"),el("span",{},EXN[e]),el("span",{class:"muted"},`${R.usable_rows}/${x.rules.min_rows} set · ${R.users}/${x.rules.min_users} sporcu · ${R.classes===2?"iki sonuç var":"iki sonuç yok"}`))}
@@ -425,7 +427,7 @@ async function metrics(){const mode=$("labMode").value;
       w.append(el("small",{},"Girdi önemleri"),gg);box.append(w)}
     g.append(box)}
   }catch(e){$("metrics").textContent=e.message}}
-async function loadLab(){await Promise.all([loadDataset(),metrics(),loadMotion()])}
+async function loadLab(){await Promise.all([loadDataset(),metrics(),loadCapacity(),loadMotion()])}
 $("labMode").onchange=metrics;
 $("train").onclick=async()=>{const b=$("train");b.disabled=true;$("metrics").className="banner";$("metrics").textContent="Eğitiliyor...";try{await api("/api/train",{mode:$("labMode").value});await loadLab();loadCoach()}catch(e){$("metrics").className="banner bad";$("metrics").textContent=e.message}finally{b.disabled=false}};
 async function loadMotion(){try{const x=await api("/api/motion/metrics?source="+$("mSource").value),c=$("mCard");c.replaceChildren();
@@ -445,6 +447,9 @@ function enterApp(me){
   $("authUser").textContent=(me.name||me.user_id)+" · "+(isCoach()?"Antrenör":"Sporcu");
   const athNav=document.querySelector('nav a[data-page="athletes"] span');
   if(athNav)athNav.textContent=isAthlete()?"Profilim":"Athletes";
+  const planNav=document.querySelector('nav a[data-page="plans"] span');
+  if(planNav)planNav.textContent=isAthlete()?"Programım":"Training Plans";
+  resetPlans();
   if(isAthlete()&&demo.on)setDemo(false);
   stations.forEach(s=>{s.node.hidden=false;const l=document.querySelector(`.link[data-st="${s.i}"]`);if(l)l.hidden=false;});
   $("vsBanner").hidden=true;$("athLiveNote").hidden=true;
@@ -454,7 +459,7 @@ function enterApp(me){
     const warp=Math.min(60,Number(qs.get("warp"))||0);for(let t=0;t<warp;t+=1/60)demo.ath.forEach(x=>x.step(1/60))}   // warp: test aid (skip ahead N s)
   stopTimers();
   pollLive();refresh();
-  timers.push(setInterval(pollLive,250),setInterval(refresh,3000),setInterval(()=>{if(document.visibilityState==="visible"&&page==="athletes")loadReplaySets(true)},15000));
+  timers.push(setInterval(pollLive,250),setInterval(refresh,3000),setInterval(()=>{if(document.visibilityState==="visible"&&page==="athletes")loadReplaySets(true)},15000),setInterval(()=>{if(document.visibilityState==="visible"&&page==="plans")pollPlans()},3000));
   loadHistUsers();loadReplaySets();loadCoachUsers();
   if(isCoach()){loadUsers();loadCmpUsers();}
 }
@@ -472,6 +477,7 @@ $("loginForm").onsubmit=async ev=>{
 $("logoutBtn").onclick=async()=>{
   try{await api("/api/logout",{});}catch(e){}
   stopTimers();
+  resetPlans();
   if(demo.on)setDemo(false);
   auth={authenticated:false,user_id:null,role:null,name:null,local:auth.local};
   document.body.classList.remove("role-coach","role-athlete");
