@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClimbTrack · Sporcu paneli</title>
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="/static/dashboard.css">
+<script type="module" src="/static/athlete.js"></script>
+</head><body>
+<div class="app">
+<aside class="side">
+  <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20 9.5 8l4 6 2.5-4L21 20z"/></svg></span><div><b>ClimbTrack</b><small>Sporcu paneli</small></div></div>
+  <nav>
+    <a href="#program" data-page="program"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg><span>Programım</span></a>
+    <a href="#history" data-page="history"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 15l4-5 3 3 5-6"/></svg><span>Gelişimim</span></a>
+    <a href="#motion" data-page="motion"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Hareket analizi</span></a>
+  </nav>
+  <div class="sidefoot"><span id="who"></span><button id="logout" class="btn ghost">Çıkış</button></div>
+</aside>
+<main>
+<section class="page" id="page-program">
+  <header class="phead"><div><h1>Programım</h1><p class="sub">Hedefleriniz ve onayınızı bekleyen öneriler</p></div></header>
+  <div id="offer"></div>
+  <div class="card"><div class="chead"><h3>Güncel program</h3><span id="progState" class="chip">—</span></div><div id="program"></div></div>
+  <div class="card"><div class="chead"><h3>Yeni program iste</h3><span class="muted">Hedefler girdiğiniz sınırların dışına çıkmaz</span></div>
+    <div class="row"><label>Geçmiş verisi<select id="pMode"></select></label><label>İstasyon<select id="pStation"><option value="1">İstasyon 1</option><option value="2">İstasyon 2</option></select></label></div>
+    <div class="tablewrap" id="limits"></div>
+    <p><button id="create" class="btn">Program oluştur</button> <span id="createMsg" class="muted" role="status"></span></p>
+    <p class="muted">Hesaplanan hedefler tahmindir, güvenli antrenman reçetesi değildir. Ağrı veya rahatsızlıkta durun.</p>
+  </div>
+  <details class="card"><summary>Önceki programlar</summary><div id="oldPrograms"></div></details>
+</section>
+<section class="page" id="page-history" hidden>
+  <header class="phead"><div><h1>Gelişimim</h1><p class="sub">Yalnızca sizin kayıtlarınız</p></div>
+    <div class="row tight"><label>Veri kaynağı<select id="hSource"></select></label><label>Egzersiz<select id="hExercise"></select></label></div></header>
+  <div class="srcnote" id="srcNote"></div>
+  <div class="kpis" id="hKpis"></div>
+  <div class="card"><h3>Set bazında performans</h3><div class="chartbox"><div class="legend"><span><i></i>Gerçekleşen</span><span><i class="t"></i>Hedef</span></div><svg id="chart" viewBox="0 0 720 260" role="img" aria-label="Set bazında hedef ve gerçekleşen performans"></svg></div></div>
+  <div class="card"><h3>Tahmini kapasite, sonraki set</h3><div id="capacity"></div></div>
+  <div class="card"><h3>Antrenman geçmişi</h3><div class="tablewrap" id="sets"></div></div>
+</section>
+<section class="page" id="page-motion" hidden>
+  <header class="phead"><div><h1>Hareket analizi</h1><p class="sub">Kayıtlı sensör ölçümünden yeniden oynatma</p></div></header>
+  <div class="card">
+    <div class="row"><label>Kaynak<select id="rSource"><option value="bench">Masaüstü sensör testi</option><option value="sensor">Doğrulanmış gerçek sensör</option></select></label><label class="grow">Kayıtlı set<select id="rSet"></select></label><button id="rPlay" class="btn">▶ Oynat</button></div>
+    <div class="replay"><div class="view"><canvas id="rFig" class="fig"></canvas><div class="phase" id="rPhase"></div></div>
+    <div><div class="chartbox"><svg id="rChart" viewBox="0 0 720 240" role="img" aria-label="Mesafe-zaman grafiği"></svg></div><input type="range" id="rSeek" min="0" max="1000" value="0" aria-label="Oynatma konumu"><div id="rInfo" class="ucard"></div></div></div>
+    <p class="muted">Figür, ölçülen tek mesafeden çizilir. Sistem eklem açısını, vücut formunu veya hangboard yükünü ölçmez.</p>
+  </div>
+</section>
+</main></div></body></html>

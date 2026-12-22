@@ -126,6 +126,14 @@ canvas.spark{display:block;width:100%;height:70px;background:var(--panel2);borde
 .ibar{height:8px;background:#1c2a33;border-radius:4px;overflow:hidden}.ibar b{display:block;height:100%;background:linear-gradient(90deg,#2bb38a,#5ab0ff)}
 .explain ul{margin:8px 0 0;padding-left:18px;color:#c8d5dc}.explain li{margin:4px 0}
 
+/* ---------- training plans / athlete page ---------- */
+.profiles{max-height:360px;overflow:auto}
+.offer{border-color:#5a4a26;border-left:3px solid var(--warn)}.offer .btn{margin-right:8px}
+.nextTarget{font-size:15px}.nextTarget strong{font-size:18px}
+#limits label.chk,#plLimits label.chk{margin:0;color:var(--text)}#limits input.n,#plLimits input.n{width:78px}
+#hKpis{grid-template-columns:repeat(4,1fr)}
+.plan summary{cursor:pointer;margin-top:10px;color:var(--muted)}
+
 /* ---------- model lab ---------- */
 .sources{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
 .src{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
@@ -149,5 +157,5 @@ body.remote .localOnly{display:none!important}
   .brand div,.sidefoot{display:none}
   nav{flex-direction:row;flex:1;justify-content:space-around}nav a{padding:6px 4px;flex-direction:column;gap:3px;font-size:10.5px;flex:1;min-width:0;text-align:center}nav a span{white-space:nowrap}nav a.active{box-shadow:inset 0 -2px 0 var(--accent)}
   main{padding:18px 14px 40px}.grid3,.sources{grid-template-columns:minmax(0,1fr)}.phead{align-items:flex-start}
-  .kpis{grid-template-columns:1fr 1fr}canvas.fig{height:280px}.mgrid{grid-template-columns:1fr}
+  .kpis,#hKpis{grid-template-columns:1fr 1fr}.sidefoot:has(#logout){display:flex;margin:0;padding:0}.sidefoot>span{display:none}canvas.fig{height:280px}.mgrid{grid-template-columns:1fr}
 }

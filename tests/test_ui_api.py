@@ -8,11 +8,12 @@ import json,re,sys,tempfile,threading,urllib.request,urllib.error
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-import db,app,ingest
+import auth_helper,db,app,ingest
 
 with tempfile.TemporaryDirectory() as tmp:
     db.DB=Path(tmp)/"ui.sqlite";app.ART=Path(tmp)/"artifacts";db.init();db.import_demo()
     server=ThreadingHTTPServer(("127.0.0.1",0),app.Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+    auth_helper.login_as_coach(f"http://127.0.0.1:{server.server_port}")
     base=f"http://127.0.0.1:{server.server_port}"
     def get(p):return json.loads(urllib.request.urlopen(base+p).read())
     def post(p,d):

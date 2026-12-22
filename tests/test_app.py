@@ -3,7 +3,7 @@ import json,sys,tempfile,threading,urllib.request,urllib.error
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import db,app
+import auth_helper,db,app
 with tempfile.TemporaryDirectory() as tmp:
     db.DB=Path(tmp)/"test.sqlite";app.ART=Path(tmp)/"artifacts"
     db.init();assert db.import_demo()==1152;assert db.import_demo()==0
@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert 0<=m[name]["balanced_accuracy"]<=1
     server=ThreadingHTTPServer(("127.0.0.1",0),app.Handler)
     threading.Thread(target=server.serve_forever,daemon=True).start()
+    auth_helper.login_as_coach(f"http://127.0.0.1:{server.server_port}")
     base=f"http://127.0.0.1:{server.server_port}"
     def get(path):return json.loads(urllib.request.urlopen(base+path).read())
     def post(path,data,headers={}):

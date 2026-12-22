@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClimbTrack · Giriş</title>
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="/static/login.css">
+<script type="module" src="/static/login.js"></script>
+</head><body>
+<form id="form">
+  <h1>ClimbTrack</h1>
+  <p>Antrenör veya sporcu hesabınızla girin.</p>
+  <label>Kullanıcı adı<input id="username" name="username" autocomplete="username" autocapitalize="none" required autofocus></label>
+  <label>Parola<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+  <button>Giriş yap</button>
+  <p id="msg" role="alert"></p>
+  <small>Hesabınız yoksa panel bilgisayarında <code>python accounts.py setup</code> çalıştırılmalıdır.</small>
+</form>
+</body></html>

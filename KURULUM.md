@@ -16,7 +16,8 @@ py -3.12 -m venv .venv
 python -m pip install -r requirements.txt
 python users.py seed-team           # arkadaşın iki kartı: 62685B51 -> U01, E0544558 -> U02 (isimleri sonra değiştirin)
 python run_tests.py                 # tüm yazılım testleri (C++ testleri için g++ gerekir, yoksa atlanır)
-python app.py --demo                # sentetik veriyi yükler, 4 egzersiz için DEMO modellerini eğitir, paneli açar
+python accounts.py setup --demo-athlete P00   # bir kez: giriş hesapları (parolaları not alın)
+python app.py --demo                # sentetik veriyi yükler, DEMO modellerini eğitir (yaklaşık 15-30 sn), paneli açar
 ```
 Tarayıcı: **http://127.0.0.1:8000**. Kart isimleri: `python users.py add 62685B51 U01 "Ayşe"`.
 
@@ -24,7 +25,7 @@ Tarayıcı: **http://127.0.0.1:8000**. Kart isimleri: `python users.py add 62685
 
 `--demo` olmadan da başlatılabilir (`python app.py`); o zaman sentetik veri yüklenmez ve model eğitilmez. Eğitilmemiş bir model **hiçbir tahmin/öneri üretmez**.
 
-## 2. Panel: dört sayfa
+## 2. Antrenör paneli: beş sayfa
 Soldaki menüden (telefonda üstteki menüden):
 
 | Sayfa | İçerik |
@@ -32,7 +33,8 @@ Soldaki menüden (telefonda üstteki menüden):
 | **Live Training** | İstasyon bağlantı şeridi (USB/Wi-Fi, ölçüm/sn, son veri), iki istasyonun 3D figürü, egzersiz, tekrar, süre, hedef ilerlemesi, dinlenme, son 20 sn mesafe grafiği, demo modu |
 | **Athletes** | Sporcu profilleri (kartlar), profil özeti, gelişim grafiği, iki sporcu karşılaştırması, antrenman replay + hareket etiketi, kayıt tablosu, RFID kart kaydı |
 | **AI Coach** | Kişisel performans analizi, sonraki set başarı tahmini (gösterge), sınırlar içinde hedef önerisi, **"Bu sonuç neye dayanıyor?"** açıklaması (girdiler, değerleri ve model önemleri) |
-| **Model Lab** | Veri setleri (kaynak başına ayrı), gerçek veri yeterliliği, Random Forest parametreleri, eğitim/test ayrımı, accuracy, balanced accuracy, F1, Brier, confusion matrix, baseline farkı, girdi önemleri, 2. model, ölçüm sınırları |
+| **Training Plans** | Program oluşturma, onay durumu, hedef değişiklikleri, cihaza aktarım |
+| **Model Lab** | Kapasite regresyonu (MAE, RMSE, baseline), veri setleri (kaynak başına ayrı), gerçek veri yeterliliği, Random Forest parametreleri, eğitim/test ayrımı, accuracy, balanced accuracy, F1, Brier, confusion matrix, baseline farkı, girdi önemleri, 2. model, ölçüm sınırları |
 
 3D görünümde **sürükleyerek** kamerayı döndürebilir, **çift tıklayarak** varsayılan açıya dönebilirsiniz. Her egzersizin kendi kamera açısı vardır.
 
@@ -99,17 +101,31 @@ Tam tekrar = aralığın en az %90'ı, yarım tekrar = %50–90. Tekrar ancak ba
    echo $env:CLIMBTRACK_TOKEN
    python app.py --demo --lan
    ```
-   Konsol, antrenör cihazları için `http://<PC-IP>:8000/login?token=...` ve ESP32 için `/api/ingest` adresini yazar.
+   Konsol, telefon/tablet için `http://<PC-IP>:8000/login` ve ESP32 için `/api/ingest` adresini yazar.
 3. `firmware/climbtrack_duo/wifi_config.h.example` → `wifi_config.h` kopyalayın, SSID/şifre/URL/token girin. `config.h`: `ENABLE_WIFI 1`. Yükleyin.
 4. Wi-Fi'den gelen her şey `bench` olarak kaydedilir (gerçek sporcu verisi için: `python app.py --lan --ingest-source sensor`, yalnızca doğrulanmış gerçek ölçümde). Şeritte kanal **WIFI** görünür.
 5. USB köprüsü ve Wi-Fi aynı anda açıksa tekrarlar SQLite'ta tek kayda iner (set: UNIQUE, örnek: istasyon+açılış+ms).
 
 Uyumluluk kontrolü (kod incelemesi, donanımda denenmedi): firmware set mesajı ≤1800 bayt (= Wi-Fi mesaj sınırı), tekrar listesi ≤40 (sunucu sınırı 60), Wi-Fi paketi ≤20 mesaj (sunucu sınırı 40) ve ≤~25 KB (sunucu sınırı 64 KB). USB ve Wi-Fi aynı `ingest.py` işleyicisini kullanır.
 
-## 8. Antrenörün başka cihazdan izlemesi
-- `python app.py --lan` (token en az 12 karakter). Antrenör telefonu/tableti aynı ağda `http://<PC-IP>:8000/login?token=<token>` açar → 12 saatlik HttpOnly çerez → panel **salt okunur** (kart kaydı, model eğitimi, etiketleme yalnızca PC'den; bu düğmeler uzaktan gizlenir).
-- Bağlantı şifrelenmez (düz HTTP). Yalnızca kendi hotspot'unuzda kullanın.
+## 8. Giriş hesapları ve başka cihazdan izleme
+- Bir kez çalıştırın: `python accounts.py setup --demo-athlete P00`. Antrenör (`antrenor`), kayıtlı her sporcu (`u01`, `u02`) ve sentetik sporcu (`p00`) için rastgele parola üretip **bir kez** gösterir.
+- Kendi parolanızı belirlemek veya parola yenilemek: `python accounts.py add-coach hoca`, `python accounts.py add-athlete ayse U01`. Liste: `python accounts.py list`. Aynı işlemler panelde Athletes → Giriş hesapları bölümünde de var.
+- Giriş, panel bilgisayarında da gereklidir. Oturum 12 saat sürer. Beş yanlış paroladan sonra o kullanıcı adı 30 sn kilitlenir.
+- Telefon/tablet: `python app.py --demo --lan` (token gerekir), aynı ağda `http://<PC-IP>:8000/login`. Kart kaydı, model eğitimi, etiketleme ve hesap yönetimi yalnızca panel bilgisayarından yapılır.
+- `CLIMBTRACK_TOKEN` artık yalnızca ESP32'nin veri göndermesi içindir; panel açmaz.
+- Bağlantı şifrelenmez (düz HTTP): **parolalar ağda açık gider**. Yalnızca kendi hotspot'unuzda kullanın, başka yerde kullandığınız bir parolayı yazmayın.
 - Windows Güvenlik Duvarı ilk açılışta Python'a izin sorar: yalnızca "Özel ağ" seçin.
+
+### Antrenman programı akışı
+1. Antrenör: Training Plans → geçmiş verisi, sporcu, istasyon ve sınırlar → **Program oluştur ve onaya gönder**. Sporcu kendi panelinden de isteyebilir.
+2. Sporcu: Programım → **Kabul et / Reddet** (veya OLED arayüzü hazır olunca joystick ile).
+3. Kabul edilen hedef, sporcu o istasyondayken cihaza gider. Set bitince sonuç programa işlenir; hedef tutmadıysa yeni öneri çıkar.
+
+AI modelinin plan üretmesini göstermek için geçmiş verisi olarak **Sentetik demo**, sporcu olarak P00 seçin ve `p00` ile girin. U01/U02 için gerçek veri yetersiz olduğundan plan kural tabanlıdır ve öyle etiketlenir.
+
+### Veri tabanı güncellemesi
+Yeni sürüm ilk açılışta mevcut `data/climbtrack.sqlite` dosyasını önce `climbtrack.yedek-<tarih>.sqlite` adıyla kopyalar, sonra yeni tabloları ekler: `programs`, `program_items`, `target_offers`, `target_changes`, `approvals`, `plan_limits`, `accounts`, `web_sessions`. Eski tablolar ve kayıtlar değişmez.
 
 ## 9. Yapay zekâ: veri ayrımı ve yeterlilik
 - **Demo modeli** yalnızca `synthetic`, **gerçek veri modeli** yalnızca `sensor` + `manual` ile eğitilir. `bench` (masaüstü test) başarı modeline hiç girmez; demo modu verisi sunucuya hiç gelmez.
@@ -132,17 +148,26 @@ python tests/panel_feed_sim.py  # 2. terminal (aynı CLIMBTRACK_DB)
 | `firmware/sensor_test/` | İki sensör kablolama testi |
 | `firmware/arkadas_orijinal/` | Arkadaşın çalışan tek istasyonlu şınav kodu (değiştirilmedi, referans) |
 | `firmware/climbtrack/` | Eski v1 firmware (eski pin planı; yalnızca testler için tutuldu) |
+| `firmware/climbtrack_duo/plan_link.h` | Hedef önerisi mesajları ve OLED/joystick tarafının çağıracağı fonksiyonlar |
 | `usb_bridge.py` | USB seri ↔ SQLite köprüsü, RFID kart cevabı |
 | `ingest.py` | USB ve Wi-Fi'nin ortak mesaj işleyicisi |
 | `app.py` | Yerel web sunucusu + API (canlı, geçmiş, karşılaştırma, replay, AI, veri seti, koç analizi, LAN güvenliği) |
-| `db.py` | SQLite şeması ve göçler (`users`, `sessions`, `sets`, `live_state`, `samples`, `set_labels`, `user_limits`) |
-| `dashboard.html` | Dört sayfalı panel (Live Training, Athletes, AI Coach, Model Lab) |
+| `auth.py`, `accounts.py` | Giriş, oturum, roller; komut satırından hesap yönetimi |
+| `planner.py` | Program oluşturma, onay, set sonrası yeniden hesap, cihaza hedef gönderme |
+| `db.py` | SQLite şeması ve göçler (`users`, `sessions`, `sets`, `live_state`, `samples`, `set_labels`, `user_limits`, program/onay/hesap tabloları) |
+| `dashboard.html` | Antrenör paneli (Live Training, Athletes, AI Coach, Training Plans, Model Lab) |
+| `athlete.html`, `static/athlete.js` | Sporcu paneli |
+| `login.html`, `static/login.js`, `static/login.css` | Giriş sayfası |
+| `static/plans.js` | Antrenör panelinde programlar, kapasite metrikleri, hesaplar |
 | `static/dashboard.js`, `static/dashboard.css` | Panel mantığı ve koyu tema |
 | `static/figure.js` | Anatomik 3D sporcu (eklem çözümlü poz, egzersize göre kamera, sürükle-döndür); Three.js yerel kopya |
 | `static/demo.js` | Demo modu: iki sanal sporcu, yalnızca tarayıcıda |
 | `ai/model.py` | Random Forest başarı tahmini + sınırlar içinde hedef önerisi + veri yeterliliği |
+| `ai/capacity_model.py` | Random Forest Regressor: tahmini kapasite |
+| `ai/generate_plan_demo.py` | Hareket özellikli sentetik plan verisi (`SENTETIK_VERI.md`) |
 | `ai/motion_model.py` | 2. model: etiketli gerçek sensör setleriyle hareket örüntüsü sınıflandırma |
 | `ai/generate_demo.py` | Sentetik veri (4 egzersiz, 1152 set) |
 | `users.py` | Kart ↔ kullanıcı kayıt aracı |
 | `tests/`, `run_tests.py` | Yazılım testleri (`test_ui_api.py`: panel API'si, eğitilmemiş model koruması, demo ayrımı) |
 | `PROTOKOL.md` | JSON mesaj protokolü ve komutlar |
+| `KOMUT_PROTOKOLU.md` | Hedef önerisi protokolü ve arayüz entegrasyonu |

@@ -1,4 +1,4 @@
-// ClimbTrack coach dashboard: four pages (Live Training, Athletes, AI Coach, Model Lab). Plain ES modules, no framework.
+// ClimbTrack coach dashboard: Live Training, Athletes, AI Coach, Model Lab (Training Plans, accounts and capacity model: plans.js). Plain ES modules, no framework.
 // Real values come only from the local API. Demo mode values come from demo.js (browser only, never sent to the server).
 import {Figure} from "./figure.js";
 import {VirtualAthlete} from "./demo.js";
@@ -11,7 +11,7 @@ const STCOL=["#5ab0ff","#ffa857"],SIMCOL="#f3c46b";
 const SRCN={synthetic:"Sentetik",bench:"Masaüstü test",sensor:"Gerçek sensör",manual:"Gerçek manuel",real:"Gerçek"};
 const FEAT={target:"Aday hedef",rest_before_s:"Setten önceki dinlenme",set_index:"Seanstaki set sırası",previous_actual:"Bir önceki set sonucu",
             mean_last3:"Son 3 set ortalaması",success_last3:"Son 3 set başarı oranı"};
-async function api(path,body){const r=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});const x=await r.json();if(!r.ok)throw Error(trErr(x.error||"İstek başarısız"));return x}
+async function api(path,body){const r=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});if(r.status===401){location.href="/login";throw Error("Oturum sona erdi")}const x=await r.json();if(!r.ok)throw Error(trErr(x.error||"İstek başarısız"));return x}
 function trErr(m){
   if(m.startsWith("Model not trained"))return "Bu egzersiz için eğitilmiş model yok: sonuç üretilmez. Model Lab'da modeli eğitin (gerçek model için yeterli gerçek veri gerekir).";
   if(m==="No history for user")return "Bu sporcunun bu egzersizde geçmiş kaydı yok.";
@@ -28,7 +28,7 @@ exOpts("demoExA",false);exOpts("demoExB",false);$("demoExB").value="plank";
 setInterval(()=>{$("clock").textContent=new Date().toLocaleTimeString("tr-TR")},1000);
 
 // ---------------- Routing ----------------
-const PAGES=["live","athletes","coach","lab"];let page="live";
+const PAGES=["live","athletes","coach","plans","lab"];let page="live";
 function route(){
   page=PAGES.includes(location.hash.slice(1))?location.hash.slice(1):"live";
   for(const p of PAGES)$("page-"+p).hidden=p!==page;
@@ -157,7 +157,7 @@ window.addEventListener("resize",()=>{for(const s of stations)s.fig.resize();rep
 
 // ---------------- Records / status ----------------
 async function refresh(){
-  try{const x=await api("/api/status?source="+$("source").value);document.body.classList.toggle("remote",!x.local);$("viewMode").textContent=x.local?"Yerel · tam yetki":"Uzaktan · salt okunur";
+  try{const x=await api("/api/status?source="+$("source").value);document.body.classList.toggle("remote",!x.local);$("viewMode").textContent=x.local?"Bu bilgisayar · tam yetki":"Uzaktan · kısıtlı";
     $("counts").textContent="Masaüstü "+(x.counts.bench||0)+" · Gerçek "+((x.counts.sensor||0)+(x.counts.manual||0))+" · Sentetik "+(x.counts.synthetic||0)+" set";
     const f=$("stFilter").value,rows=x.rows.filter(r=>!f||String(r.station_id)===f);
     $("records").replaceChildren(...(rows.length?rows.map(r=>{const m=r.metrics?JSON.parse(r.metrics):{},tr=el("tr");const rep=REP.has(r.exercise);
@@ -360,7 +360,7 @@ function cmTable(cm,title,labels=["başarısız","başarılı"]){const t=el("tab
 async function loadDataset(){try{const x=await api("/api/dataset"),S=x.sources;
   const card=(src,title,tag,note)=>{const d=el("div",{class:"src"}),s=S[src]||{sets:0,users:0,per_exercise:{}};
     d.append(el("span",{class:"tag "+tag},title),el("b",{},s.sets),el("small",{},s.users+" sporcu · "+EXERCISES.map(e=>EXN[e]+" "+(s.per_exercise[e]||0)).join(" · ")),el("small",{},note));return d};
-  $("sources").replaceChildren(card("synthetic","SENTETİK","sim","Demo modeli bununla eğitilir"),card("sensor","GERÇEK SENSÖR","real","Gerçek model"),card("manual","GERÇEK MANUEL","real","Gerçek model"),card("bench","MASAÜSTÜ TEST","","AI modeline girmez (replay, 2. model)"));
+  $("sources").replaceChildren(card("synthetic","SENTETİK","sim","Yalnızca demo modelleri (D: başarı skoru, P: kapasite)"),card("sensor","GERÇEK SENSÖR","real","Gerçek model"),card("manual","GERÇEK MANUEL","real","Gerçek model"),card("bench","MASAÜSTÜ TEST","","AI modeline girmez (replay, 2. model)"));
   const r=el("div",{class:"ready"});
   for(const e of EXERCISES){const R=x.real_readiness[e],ok=R.ready;
     r.append(el("span",{class:"chip "+(ok?"ok":"bad")},ok?"Yeterli":"Yetersiz"),el("span",{},EXN[e]),el("span",{class:"muted"},`${R.usable_rows}/${x.rules.min_rows} set · ${R.users}/${x.rules.min_users} sporcu · ${R.classes===2?"iki sonuç var":"iki sonuç yok"}`))}

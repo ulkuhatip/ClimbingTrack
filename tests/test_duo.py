@@ -4,13 +4,13 @@
    tests/fixtures/duo_sim_output.jsonl, regenerated when g++ is available) go through the real USB bridge into SQLite.
    Sets, live rows and samples of station 1 and station 2 must not mix.
 3) Wi-Fi batch ingest (token) and USB duplicates. 4) Replay, comparison, labels, motion model.
-5) AI target suggestion stays inside user limits. 6) LAN viewing: token login, cookie, read-only.
+5) AI target suggestion stays inside user limits. 6) Other devices: login required, PC-only actions refused.
 """
 import contextlib,json,sqlite3,subprocess,sys,tempfile,threading,types,urllib.request,urllib.error,runpy,builtins,shutil
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-import db,app,ingest
+import auth_helper,db,app,ingest
 FIX=ROOT/"tests"/"fixtures"/"duo_sim_output.jsonl"
 
 def regenerate_fixture(tmp):
@@ -92,6 +92,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # ---- 3) Wi-Fi batch ingest + duplicate protection ----
     server=ThreadingHTTPServer(("127.0.0.1",0),app.Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+    auth_helper.login_as_coach(f"http://127.0.0.1:{server.server_port}")
     base=f"http://127.0.0.1:{server.server_port}"
     def get(p):return json.loads(urllib.request.urlopen(base+p).read())
     def post(p,data,headers={}):
@@ -162,30 +163,22 @@ with tempfile.TemporaryDirectory() as tmp:
         except urllib.error.HTTPError as e:assert e.code==404
         else:raise AssertionError(bad)
     server.shutdown();server.server_close()
-    # ---- 6) LAN viewing: other devices need the token, then read-only ----
+    # ---- 6) Other devices: login page, session cookie, PC-only actions refused (roles: test_auth.py) ----
     class Remote(app.Handler):
         def is_local(self):return False
     rs_=ThreadingHTTPServer(("127.0.0.1",0),Remote);threading.Thread(target=rs_.serve_forever,daemon=True).start()
-    rb=f"http://127.0.0.1:{rs_.server_port}"
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self,*a,**k):return None
-    op=urllib.request.build_opener(NoRedirect)
-    for path in ("/","/api/live","/api/status?source=bench"):
-        try:urllib.request.urlopen(rb+path)
-        except urllib.error.HTTPError as e:assert e.code==403
-        else:raise AssertionError("LAN access without token: "+path)
-    try:op.open(rb+"/login?token=nope")
-    except urllib.error.HTTPError as e:assert e.code==403
-    try:op.open(rb+"/login?token="+app.TOKEN);raise AssertionError("no redirect")
-    except urllib.error.HTTPError as e:
-        assert e.code==302;ck=e.headers["Set-Cookie"];assert "HttpOnly" in ck and "SameSite=Strict" in ck
-    cookie=ck.split(";")[0]
+    rb=f"http://127.0.0.1:{rs_.server_port}";plain=urllib.request.build_opener()
+    for path in ("/api/live","/api/status?source=bench"):
+        try:plain.open(rb+path)
+        except urllib.error.HTTPError as e:assert e.code==401
+        else:raise AssertionError("LAN access without login: "+path)
+    cookie=auth_helper.login_as_coach(rb)
     req=lambda p,data=None:urllib.request.Request(rb+p,data=data,headers={"Cookie":cookie,"Content-Type":"application/json"},method="POST" if data else "GET")
-    assert urllib.request.urlopen(req("/api/live")).status==200
-    hdr=urllib.request.urlopen(req("/")).headers;assert hdr["X-Frame-Options"]=="DENY" and "default-src 'self'" in hdr["Content-Security-Policy"]
-    try:urllib.request.urlopen(req("/api/train",b'{"mode":"demo"}'))
+    assert plain.open(req("/api/live")).status==200
+    hdr=plain.open(req("/")).headers;assert hdr["X-Frame-Options"]=="DENY" and "default-src 'self'" in hdr["Content-Security-Policy"]
+    try:plain.open(req("/api/train",b'{"mode":"demo"}'))
     except urllib.error.HTTPError as e:assert e.code==403
-    else:raise AssertionError("LAN viewer could train")
+    else:raise AssertionError("LAN coach could train")
     rs_.shutdown();rs_.server_close()
     print("PASS: v1 migration, firmware-sim -> USB bridge -> SQLite (2 stations, no mixing), samples/replay, Wi-Fi batch + duplicates, "
-          "busy-athlete rule, compare, labels + motion model, 4-exercise RF + limited target suggestion, LAN token/cookie/read-only")
+          "busy-athlete rule, compare, labels + motion model, 4-exercise RF + limited target suggestion, LAN login/PC-only actions")

@@ -4,7 +4,7 @@ import contextlib,json,sqlite3,sys,tempfile,threading,types,urllib.request,urlli
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-import db,app
+import auth_helper,db,app
 with tempfile.TemporaryDirectory() as tmp:
     # 1) Migration: a v0.1 database (users without name/rfid_uid) keeps its rows.
     db.DB=Path(tmp)/"old.sqlite"
@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert db.insert({**s,"set_index":3,"rfid_uid":""},"bench") and db.rows("bench")[0]["user_id"]=="U01"
     # 4) HTTP API.
     server=ThreadingHTTPServer(("127.0.0.1",0),app.Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+    auth_helper.login_as_coach(f"http://127.0.0.1:{server.server_port}")
     base=f"http://127.0.0.1:{server.server_port}"
     def post(path,data,headers={}):
         r=urllib.request.Request(base+path,data=json.dumps(data).encode(),headers={"Content-Type":"application/json",**headers},method="POST")

@@ -8,6 +8,7 @@ Kural: her iddia en az iki yerde görünür (OLED, panel, köprü terminali, cet
 - [ ] İstasyon 1: sensör masada yukarı bakıyor (şınav). İstasyon 2: ~1 m uzakta, yukarı bakıyor (plank). Sensörler birbirine bakmıyor.
 - [ ] Kalibrasyon menüden "bas=ölç" ile yapıldı ve 5 hareketle denendi. Kartonlar hazır.
 - [ ] Arduino Serial Monitor **kapalı**. `python app.py --demo` ve `python usb_bridge.py --port COMx --source bench --quiet` açık.
+- [ ] `python accounts.py setup --demo-athlete P00` yapıldı, parolalar not alındı, girişler denendi.
 - [ ] Yeni seans: her istasyonda kartı yeniden okutmak yeni seans açar (eski kayıtlarla karışmaz).
 - [ ] Telefon kronometresi, cetvel. Wi-Fi denenecekse hotspot açık, `wifi_config.h` hazır.
 
@@ -28,7 +29,8 @@ Kural: her iddia en az iki yerde görünür (OLED, panel, köprü terminali, cet
 | 12 | Replay | Athletes → Antrenman replay → son İst.1 seti → Oynat | 3D model aynı hareketi tekrarlar, mesafe-zaman grafiğinde oynatma çizgisi, kalibrasyon çizgileri |
 | 13 | AI | Model: sentetik demo. Kullanıcı D01, plank, hedef 20→60: skor düşer. Hedef önerisi: sınır 20–60, ±%15 | Skor değişimi, adaylar grafiği; öneri sınır dışına çıkmaz. Metrikler + baseline + confusion matrix |
 | 14 | (Hazırsa) Wi-Fi | Köprüyü kapat, joystickle set yap | Panelde kanal "WIFI", satır tabloya gelir. Olmazsa: "USB yedek kanal" de, köprüye dön |
-| 15 | (Hazırsa) Antrenör telefonu | `python app.py --lan`, telefonda `/login?token=…` | Telefon paneli izler; "Modeli eğit" görünmez (salt okunur) |
+| 15 | (Hazırsa) Antrenör telefonu | `python app.py --lan`, telefonda `/login`, antrenör hesabı | Telefon paneli izler; "Modeli eğit" görünmez |
+| 16 | Kişisel program ve roller | `p00` ile gir: AI programı, kabul et. Sonra antrenör → Training Plans. U01 için "Masaüstü sensör testi" programı, köprüde `PLANYES 1` ile kabul (OLED arayüzü hazırsa joystick) | Onay kaydı, hedefin cihaza aktarılması; hedef tutmayınca yeni öneri. "P00 sentetik, U01 planı kural tabanlı" deyin |
 
 ## Söylenecek cümleler
 - "Ölçtüğümüz tek şey sensör ile en yakın yüzey arasındaki mesafe. Tam/yarım tekrar bu mesafenin kalibre ettiğimiz aralığa oranı. Eklem açısı veya form değil."

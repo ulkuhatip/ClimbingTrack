@@ -45,6 +45,7 @@ with serial.Serial(a.port,115200,timeout=1) as con:
                 if r["stored"] is False and r["note"].startswith("invalid"):print("Invalid measurement — not saved.")
                 else:print("SQLite:",r["note"])
             elif d.get("type")=="rfid":print("RFID:",r["note"])
+            elif d.get("type") in ("offer_ack","offer_reply","target_applied","offer_cancelled"):print("PLAN:",r["note"])
             for c in r["commands"]:send(c)
     except KeyboardInterrupt:pass
     finally:db.set_all_status("DISCONNECTED")

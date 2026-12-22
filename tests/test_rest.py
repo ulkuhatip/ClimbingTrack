@@ -4,7 +4,7 @@ import contextlib,json,sqlite3,sys,tempfile,threading,types,urllib.request,runpy
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-import db,app
+import auth_helper,db,app
 with tempfile.TemporaryDirectory() as tmp:
     # 1) Migration: a database made before this version (sets without rest_measured) keeps its rows.
     db.DB=Path(tmp)/"old.sqlite";db.init()
@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # 3) API: table rows, history and live rest.
     db.live(50.0,3,0.4,"IDLE",rest=12.5)
     server=ThreadingHTTPServer(("127.0.0.1",0),app.Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+    auth_helper.login_as_coach(f"http://127.0.0.1:{server.server_port}")
     get=lambda p:json.loads(urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}{p}").read())
     st=get("/api/status?source=bench")
     assert st["live"]["rest"]==12.5 and {r["set_index"]:r["rest_measured"] for r in st["rows"]}=={1:0,2:1,3:None}
