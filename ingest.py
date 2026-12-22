@@ -5,12 +5,14 @@ The ESP32 sends one JSON object per line (USB) or a {"type":"batch","messages":[
   set   -> completed set; stored in `sets` only if valid, with station_id and motion metrics.
   rfid  -> card lookup in SQLite; reply command tells the firmware which user the card belongs to.
   event -> user assignment / set start (updates live_state).
+  offer_ack / offer_reply / target_applied / offer_cancelled -> training plan targets (planner.py, KOMUT_PROTOKOLU.md).
+Plan commands for a station (OFFER, APPLY, OFFERCANCEL) are returned with its live messages, so USB and Wi-Fi both carry them.
 Messages without station_id come from the earlier single-station firmware and are treated as station 1
 (old reply format CARDUSER/NAME/CARD UNKNOWN is kept for it).
 Returns {"stored": bool|None, "commands": [str], "note": str}. Commands are plain ASCII lines for the firmware.
 """
 import re
-import db
+import db,planner
 
 _SAFE=re.compile(r"[A-Za-z0-9_-]{1,32}")
 _prune_counter=0
@@ -66,13 +68,19 @@ def handle_live(d,source,channel):
     global _prune_counter
     _prune_counter+=1
     if _prune_counter%500==0:db.prune_samples()
-    return {"stored":None,"commands":[],"note":""}
+    return {"stored":None,"commands":planner.device_commands(st,user,boot) if d.get("station_id") is not None else [],"note":""}
 
 def handle_set(d,source):
     if d.get("valid") is not True:
         return {"stored":False,"commands":[],"note":"invalid measurement - not saved"}
-    stored=db.insert(d,source)
-    return {"stored":stored,"commands":[],"note":"saved" if stored else "duplicate ignored"}
+    stored=db.insert(d,source);note="saved" if stored else "duplicate ignored"
+    if stored and d.get("station_id") is not None:
+        try:   # a planning problem must never lose or block a recorded set
+            row=db.find_set({**d,"user_id":db.user_by_uid(d["rfid_uid"])["user_id"] if d.get("rfid_uid") else d["user_id"]},source)
+            plan=planner.on_set(row)
+            if plan:note+=" · plan: "+plan
+        except Exception as e:note+=f" · plan error: {e}"
+    return {"stored":stored,"commands":[],"note":note}
 
 def handle_rfid(d):
     st=_station(d)
@@ -106,6 +114,7 @@ def handle_event(d,channel):
     st=_station(d)
     if st and d.get("event")=="user" and _SAFE.fullmatch(str(d.get("user_id",""))):
         db.live_station(st,user_id=d["user_id"],rfid_uid=d.get("rfid_uid") or None,session_id=d.get("session_id"),channel=channel)
+        planner.station_user_changed(st,d["user_id"])
     return {"stored":None,"commands":[],"note":""}
 
 def process(d,source,channel="usb"):
@@ -125,6 +134,10 @@ def process(d,source,channel="usb"):
     if t=="set":return handle_set(d,source)
     if t=="rfid":return handle_rfid(d)
     if t=="event":return handle_event(d,channel)
+    if t in ("offer_ack","offer_reply","target_applied","offer_cancelled"):
+        boot=str(d.get("boot") or "0000")
+        if not re.fullmatch(r"[0-9A-Fa-f]{1,8}",boot):raise ValueError("Invalid boot id")
+        return {"stored":None,"commands":[],"note":planner.device_message(d,boot)}
     if t=="hello":
         return {"stored":None,"commands":[],"note":f"firmware {d.get('fw')} boot {d.get('boot')} stations {d.get('stations')}"}
     return {"stored":None,"commands":[],"note":""}

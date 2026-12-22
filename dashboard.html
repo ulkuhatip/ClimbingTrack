@@ -13,7 +13,7 @@
     <label>Kullanıcı adı / Sporcu ID<input id="loginUser" autocomplete="username" placeholder="coach veya U01" required></label>
     <label>Şifre<input id="loginPass" type="password" autocomplete="current-password" placeholder="••••" required></label>
     <button id="loginBtn" type="submit" class="btn wide">Giriş yap</button>
-    <p class="login-hint">Antrenör: <code>coach</code> / <code>coach123</code> · Sporcu: <code>U01</code> / <code>1234</code> (demo: <code>D00</code> / <code>1234</code>)</p>
+    <p class="login-hint">Antrenör: <code>coach</code> / <code>coach123</code> · Sporcu: <code>U01</code> / <code>1234</code> (demo: <code>D00</code>, <code>P00</code> / <code>1234</code>)</p>
   </form>
 </div>
 <div class="app" hidden>
@@ -23,6 +23,7 @@
     <a href="#live" data-page="live"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Live Training</span></a>
     <a href="#athletes" data-page="athletes"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.8 3.3-6 6.5-6s5.9 2.2 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.3 2.7 3.6 6"/></svg><span>Athletes</span></a>
     <a href="#coach" data-page="coach"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></svg><span>AI Coach</span></a>
+    <a href="#plans" data-page="plans"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg><span>Training Plans</span></a>
     <a href="#lab" data-page="lab" class="coachOnly"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.3 1.3 0 0 0 1.1 2h12.8a1.3 1.3 0 0 0 1.1-2L14 9V3M7 15h10"/></svg><span>Model Lab</span></a>
   </nav>
   <div class="sidefoot"><span id="authUser" class="chip ok">—</span><span id="viewMode" class="chip">yerel</span><span id="clock"></span><button id="logoutBtn" class="btn ghost logout-btn" type="button">Çıkış</button></div>
@@ -154,6 +155,21 @@
   </div>
 </section>
 
+<!-- ================= TRAINING PLANS ================= -->
+<section class="page" id="page-plans" hidden>
+  <header class="phead"><div><h1>Training Plans</h1><p class="sub">AI destekli programlar. Hedefler yalnızca sporcunun onayıyla geçerli olur</p></div></header>
+  <div id="plOffers"></div>
+  <div class="card"><div class="chead"><h3>Tahmini kapasite · sonraki set</h3><span id="plCapNote" class="muted"></span></div><div id="plCapGrid" class="sources"></div></div>
+  <div class="card"><div class="chead"><h3>Yeni program</h3><span class="muted">Hedefler girilen sınırların dışına çıkmaz</span></div>
+    <div class="row"><label>Geçmiş verisi<select id="plMode"><option value="bench">Masaüstü sensör testi</option><option value="real">Gerçek (sensör + manuel)</option><option value="demo">Sentetik demo</option></select></label>
+      <label class="coachOnly">Sporcu<select id="plUser"></select></label><label>İstasyon<select id="plStation"><option value="1">İstasyon 1</option><option value="2">İstasyon 2</option></select></label></div>
+    <div class="tablewrap" id="plLimits"></div>
+    <p><button id="plCreate" class="btn">Program oluştur ve onaya gönder</button> <span id="plMsg" class="muted" role="status"></span></p>
+    <p class="muted">Tahminler kesin performans veya güvenli antrenman reçetesi değildir.</p>
+  </div>
+  <div id="plList"></div>
+</section>
+
 <!-- ================= MODEL LAB ================= -->
 <section class="page" id="page-lab" hidden>
   <header class="phead">
@@ -167,6 +183,10 @@
     <div class="card"><h3>Random Forest parametreleri</h3><div id="params" class="ucard">—</div></div>
   </div>
   <div class="mgrid" id="metricGrid"></div>
+
+  <div class="card"><div class="chead"><h3>Kapasite tahmini: Random Forest Regressor</h3><button id="capTrain" class="btn ghost localOnly">Kapasite modelini eğit</button></div>
+    <p class="muted" id="capNote"></p><div class="mgrid" id="capGrid"></div>
+  </div>
 
   <div class="card"><div class="chead"><h3>2. model: hareket örüntüsü sınıflandırma</h3>
     <div class="row tight"><label>Kaynak<select id="mSource"><option value="bench">Masaüstü (bench)</option><option value="sensor">Gerçek sensör</option></select></label><button id="mTrain" class="btn ghost localOnly">Etiketli setlerle eğit</button></div></div>

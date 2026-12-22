@@ -10,7 +10,7 @@
 #define ENABLE_STATION2 1   // 0: tek sensor (sadece Istasyon 1). Ikinci HC-SR04 takili degilse 0 yapin.
 #endif
 #ifndef ENABLE_WIFI
-#define ENABLE_WIFI 0       // 1: wifi_config.h gerekir (wifi_config.h.example dosyasini kopyalayin)
+#define ENABLE_WIFI 1       // 1: wifi_config.h gerekir (wifi_config.h.example dosyasini kopyalayin)
 #endif
 #ifndef ENABLE_OLED
 #define ENABLE_OLED 1

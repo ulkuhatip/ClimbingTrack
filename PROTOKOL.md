@@ -13,6 +13,7 @@ Her istasyon mesajında `station_id` (1/2) ve kullanıcı bilgisi (`user_id`, `r
 | `event` | kullanıcı atama, set başlangıcı | `live_state` | `event`: `user` / `start` |
 | `rfid` | kart okununca | `live_state.rfid_uid` | `station_id` = OLED'de seçili istasyon, `uid` |
 | `ack` | her komuta | – | `cmd`, `ok`, `msg` |
+| `offer_ack`, `offer_reply`, `target_applied`, `offer_cancelled` | hedef önerisi | `target_offers`, `approvals` | [KOMUT_PROTOKOLU.md](KOMUT_PROTOKOLU.md) |
 | `ui`, `info`, `error` | bilgi | – | |
 
 **Anlık ölçüm ile tamamlanan set ayrıdır:** `live` hiçbir zaman `sets` tablosuna yazılmaz. Set kaydı yalnızca `set` mesajıyla oluşur.
@@ -62,6 +63,8 @@ Her istasyon mesajında `station_id` (1/2) ve kullanıcı bilgisi (`user_id`, `r
 | `STATUS`, `HELP` | |
 | `CARD 2 E0544558 U02 Ayse` | (PC otomatik) kart SQLite'ta kayıtlı: kullanıcıyı ata |
 | `CARDUNKNOWN 2 A1B2C3D4` | (PC otomatik) kart kayıtlı değil |
+| `OFFER`, `APPLY`, `OFFERCANCEL` | (PC otomatik) hedef önerisi ve aktarımı: [KOMUT_PROTOKOLU.md](KOMUT_PROTOKOLU.md) |
+| `PLANYES 1`, `PLANNO 1` | Öneriyi arayüz olmadan kabul / red (deneme) |
 Önek yoksa komut OLED'de seçili istasyona gider (eski tek istasyon komutlarıyla uyum).
 
 ## Eski (v1) firmware uyumu

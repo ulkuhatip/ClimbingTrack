@@ -68,6 +68,7 @@ struct Ui {
   uint8_t cRow=CM_START, cTop=0;
   uint8_t pRow=PR_FINISH;
   RaceResult race;
+  uint32_t lastOfferId[2]={0,0};
   uint32_t lastDraw=0, lastInput=0, toastUntil=0;
   char toast[24]="";
   char screen[480]="";   // son cizilen metin (testler ve seri hata ayiklama icin)
@@ -159,6 +160,11 @@ struct Ui {
   void onJoy(JoyEv e,uint32_t now){
     if(e==JOY_NONE)return;
     lastInput=now;
+    if(scr==SCR_SINGLE_MENU && !st[sel].running() && planOffer(sel) && (e==JOY_RIGHT||e==JOY_LEFT)){
+      if(e==JOY_RIGHT){ planAccept(sel); say("Offer accepted",now,1400); }
+      else { planReject(sel); say("Offer rejected",now,1400); }
+      return;
+    }
     switch(scr){
       case SCR_WELCOME:
         if(e==JOY_PRESS) say("Scan RFID card",now,1200);
@@ -347,7 +353,20 @@ struct Ui {
     if(oledOk)display.drawLine(0,31,127,31,SSD1306_WHITE);
 #endif
     line("Scan RFID card...",14,39);
+#if ENABLE_WIFI
+    line(netConnected()?"WiFi: CONNECTED":"WiFi: connecting...",8,54);
+#else
     line("Waiting for user",18,54);
+#endif
+  }
+
+  void drawOffer(const PlanOffer& o){
+    char b[32];
+    snprintf(b,sizeof b,"IST%u %.11s",sel+1,o.user); line(b,0,0,1,true,128);
+    line(o.kind=='P'?"NEW PROGRAM":"NEW TARGET",0,12);
+    snprintf(b,sizeof b,"%s %.0f %s",exLabel(o.ex),o.target,exIsReps(o.ex)?"rep":"s"); line(b,0,24);
+    snprintf(b,sizeof b,"Rest %.0fs  %u/%u",o.rest,o.setNo,o.setTotal); line(b,0,36);
+    line("RIGHT:OK  LEFT:NO",0,54);
   }
 
   void drawSingleMenu(uint32_t now){
@@ -497,6 +516,10 @@ struct Ui {
   }
 
   void update(uint32_t now){
+    for(uint8_t i=0;i<NST;i++){
+      const PlanOffer* o=planOffer(i);
+      if(o && o->id!=lastOfferId[i]){ lastOfferId[i]=o->id; bz.play(SND_CARD,i+1,1,now); }
+    }
     if(scr==SCR_WORK_POPUP && now-lastInput>MENU_TIMEOUT_MS){
       scr=(userCount()==2)?SCR_COMP_WORK:SCR_SINGLE_WORK;
     }
@@ -507,7 +530,10 @@ struct Ui {
 #endif
     switch(scr){
       case SCR_WELCOME:     drawWelcome(); break;
-      case SCR_SINGLE_MENU: drawSingleMenu(now); break;
+      case SCR_SINGLE_MENU:
+        if(!st[sel].running() && planOffer(sel)) drawOffer(*planOffer(sel));
+        else drawSingleMenu(now);
+        break;
       case SCR_SINGLE_WORK: drawSingleWork(now); break;
       case SCR_SINGLE_LAST: drawSingleLast(); break;
       case SCR_COMP_MENU:   drawCompMenu(now); break;

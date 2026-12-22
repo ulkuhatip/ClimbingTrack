@@ -45,17 +45,20 @@ with tempfile.TemporaryDirectory() as tmp:
 
     server=ThreadingHTTPServer(("127.0.0.1",0),app.Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
     base=f"http://127.0.0.1:{server.server_port}"
-    def req(method,path,data=None,cookie=None):
+    def req(method,path,data=None,cookie=None,origin=None):
         hdr={}
         if cookie:hdr["Cookie"]=cookie
+        if origin:hdr["Origin"]=origin
         if data is not None:hdr["Content-Type"]="application/json"
         r=urllib.request.Request(base+path,data=json.dumps(data).encode() if data is not None else None,headers=hdr,method=method)
         with urllib.request.urlopen(r) as resp:
             return resp.status,json.loads(resp.read()),resp.headers
-    def expect_403(method,path,data=None,cookie=None):
-        try:req(method,path,data,cookie)
-        except urllib.error.HTTPError as e:assert e.code==403,(method,path,e.code);return
-        raise AssertionError(f"Expected 403 for {method} {path}")
+    def expect_code(code,method,path,data=None,cookie=None,origin=None):
+        try:req(method,path,data,cookie,origin)
+        except urllib.error.HTTPError as e:assert e.code==code,(method,path,e.code);return
+        raise AssertionError(f"Expected {code} for {method} {path}")
+    def expect_403(method,path,data=None,cookie=None,origin=None):
+        expect_code(403,method,path,data,cookie,origin)
 
     # 1) unauthenticated /api/me
     _,me,_=req("GET","/api/me");assert me["authenticated"] is False
@@ -115,9 +118,45 @@ with tempfile.TemporaryDirectory() as tmp:
     assert req("POST","/api/recommend",dict(mode="demo",user="D00",exercise="pushup",rest=60,set_index=2,min_target=8,max_target=25,max_step_pct=20,min_score=0.5),cookie=d00_ck)[0]==200
     expect_403("POST","/api/predict",dict(mode="demo",user="D01",exercise="pushup",target=15,rest=60,set_index=2),cookie=d00_ck)
 
-    # 6) logout clears session cookie
+    # 6) training plans & capacity authorization (coach creates, athlete decides, strict isolation)
+    import planner
+    lim={"pushup":planner.DEFAULT_LIMITS["pushup"]}
+    assert req("GET","/api/plans",cookie=coach_ck)[0]==200
+    assert req("GET","/api/plans/limits?user=U01",cookie=coach_ck)[0]==200
+    assert req("GET","/api/capacity?user=U01&mode=bench",cookie=coach_ck)[0]==200
+    assert req("GET","/api/capacity/metrics?mode=demo",cookie=coach_ck)[0]==200
+    assert req("POST","/api/capacity/train",{"mode":"real"},cookie=coach_ck)[0]==200
+    _,p1,_=req("POST","/api/plans",dict(user="U01",station_id=1,mode="bench",limits=lim),cookie=coach_ck)
+    _,p2,_=req("POST","/api/plans",dict(user="U02",station_id=2,mode="bench",limits=lim),cookie=coach_ck)
+    o1=p1["offers"][0]["id"];o2=p2["offers"][0]["id"]
+    # coach CANNOT approve an athlete's offer
+    expect_403("POST","/api/plans/decide",dict(offer_id=o1,decision="accept"),cookie=coach_ck)
+    # athlete U01 sees only own plans, limits, capacity; cannot read coach capacity metrics or train
+    assert [p["id"] for p in req("GET","/api/plans",cookie=ath_ck)[1]["programs"]]==[p1["id"]]
+    assert req("GET","/api/plans/limits",cookie=ath_ck)[0]==200
+    assert req("GET","/api/capacity?mode=bench",cookie=ath_ck)[0]==200
+    expect_403("GET","/api/plans/limits?user=U02",cookie=ath_ck)
+    expect_403("GET","/api/capacity?user=U02&mode=bench",cookie=ath_ck)
+    expect_403("GET","/api/capacity/metrics?mode=demo",cookie=ath_ck)
+    expect_403("POST","/api/capacity/train",{"mode":"demo"},cookie=ath_ck)
+    # athlete U01 can decide own offer, cannot decide/cancel/resend U02's
+    assert req("POST","/api/plans/decide",dict(offer_id=o1,decision="accept"),cookie=ath_ck)[0]==200
+    expect_code(400,"POST","/api/plans/decide",dict(offer_id=o2,decision="accept"),cookie=ath_ck)
+    expect_code(400,"POST","/api/plans/cancel",dict(program_id=p2["id"]),cookie=ath_ck)
+    expect_code(400,"POST","/api/plans/resend",dict(program_id=p2["id"]),cookie=ath_ck)
+    # athlete creating a program ignores spoofed user_id and binds to session user U01
+    _,p1b,_=req("POST","/api/plans",dict(user="U02",station_id=1,mode="bench",limits=lim),cookie=ath_ck)
+    assert p1b["user_id"]=="U01"
+    assert req("POST","/api/plans/resend",dict(program_id=p1["id"]),cookie=ath_ck)[0]==200
+    assert req("POST","/api/plans/cancel",dict(program_id=p1["id"]),cookie=ath_ck)[0]==200
+    assert req("POST","/api/plans/resend",dict(program_id=p2["id"]),cookie=coach_ck)[0]==200
+    assert req("POST","/api/plans/cancel",dict(program_id=p2["id"]),cookie=coach_ck)[0]==200
+    # foreign Origin rejected
+    expect_403("POST","/api/plans/cancel",dict(program_id=p1b["id"]),cookie=coach_ck,origin="http://evil.example")
+
+    # 7) logout clears session cookie
     _,_,ho=req("POST","/api/logout",{},cookie=ath_ck)
     assert "Max-Age=0" in ho["Set-Cookie"]
 
     server.shutdown();server.server_close()
-    print("PASS: accounts, password hashing, login/logout cookies, coach full access, athlete strict isolation (live, samples, history, replay, AI, admin 403)")
+    print("PASS: accounts, password hashing, login/logout cookies, coach full access, athlete strict isolation (live, samples, history, replay, AI, plans, capacity, CSRF, admin 403)")
