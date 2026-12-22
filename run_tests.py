@@ -21,5 +21,5 @@ if shutil.which("g++"):
         if b.returncode:ok=False;print("FAIL build",name,b.stderr[-1500:]);continue
         run(name,[str(exe)],timeout=120)
 else:print("SKIP C++ firmware tests (g++ not found)")
-for t in ("test_app","test_rest","test_rfid","test_duo","test_ui_api"):run(t,[sys.executable,f"tests/{t}.py"],timeout=600)
+for t in ("test_app","test_rest","test_rfid","test_duo","test_ui_api","test_roles"):run(t,[sys.executable,f"tests/{t}.py"],timeout=600)
 print("ALL PASSED" if ok else "SOME TESTS FAILED");sys.exit(0 if ok else 1)

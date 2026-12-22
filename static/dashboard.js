@@ -29,12 +29,19 @@ setInterval(()=>{$("clock").textContent=new Date().toLocaleTimeString("tr-TR")},
 
 // ---------------- Routing ----------------
 const PAGES=["live","athletes","coach","lab"];let page="live";
+let auth={authenticated:false,user_id:null,role:null,name:null,local:true};
+let timers=[];
+const isCoach=()=>auth.role!=="athlete";
+const isAthlete=()=>auth.role==="athlete";
 function route(){
-  page=PAGES.includes(location.hash.slice(1))?location.hash.slice(1):"live";
+  let req=PAGES.includes(location.hash.slice(1))?location.hash.slice(1):"live";
+  if(isAthlete()&&req==="lab"){req="athletes";location.hash="athletes";}
+  page=req;
   for(const p of PAGES)$("page-"+p).hidden=p!==page;
   document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("active",a.dataset.page===page));
   requestAnimationFrame(()=>{if(page==="live")stations.forEach(s=>s.fig.resize());if(page==="athletes")replay.fig.resize()});
-  if(page==="coach")loadCoach();if(page==="lab")loadLab();
+  if(!auth.authenticated)return;
+  if(page==="coach")loadCoach();if(page==="lab"&&isCoach())loadLab();
 }
 window.addEventListener("hashchange",route);
 
@@ -103,6 +110,24 @@ async function pollLive(){
   try{
     const x=await api("/api/live?after="+lastSampleId);const now=performance.now();
     for(const L of x.stations){const s=stations[L.station_id-1];s.real=L;linkText(s);if(!demo.on){s.live=L;stationText(s)}}
+    const ath=isAthlete();
+    let anyMine=false;
+    for(const s of stations){
+      const mine=ath&&s.real.user_id===auth.user_id;
+      if(mine)anyMine=true;
+      const show=!ath||mine;
+      s.node.hidden=!show;
+      const lnode=document.querySelector(`.link[data-st="${s.i}"]`);
+      if(lnode)lnode.hidden=!show;
+    }
+    $("athLiveNote").hidden=!ath||anyMine;
+    const racing=!ath&&!demo.on&&stations.every(s=>s.real.connected&&s.real.state==="RUN");
+    $("vsBanner").hidden=!racing;
+    if(racing){
+      const n1=stations[0].real.user_name||stations[0].real.name||stations[0].real.user_id||"İst.1";
+      const n2=stations[1].real.user_name||stations[1].real.name||stations[1].real.user_id||"İst.2";
+      $("vsText").textContent=n1+" ("+(EXN[stations[0].real.exercise]||"")+") vs "+n2+" ("+(EXN[stations[1].real.exercise]||"")+")";
+    }
     for(const p of x.samples){
       lastSampleId=Math.max(lastSampleId,p.id);const s=stations[p.station_id-1];if(!s)continue;
       if(s.boot!==p.boot){s.boot=p.boot;s.buf=[];s.offset=null}
@@ -172,8 +197,8 @@ async function refresh(){
       if(!demo.on)s.q("lastSet").textContent=s.lastSetText}
     const l=x.live||{};$("lastCard").textContent="Son okunan kart (İst.1): "+(l.rfid_uid?l.rfid_uid+(l.user_id?" → "+l.user_id:""):"—");
   }catch(e){$("counts").textContent=e.message}}
-async function loadUsers(){try{const x=await api("/api/users");$("users").replaceChildren(...x.users.map(u=>{const tr=el("tr");for(const v of [u.user_id,u.name||"—",u.rfid_uid||"—",u.sets])tr.append(el("td",{},v));return tr}))}catch(e){$("cardMsg").textContent=e.message}}
-$("saveCard").onclick=async()=>{try{const x=await api("/api/users",{rfid_uid:$("cardUid").value,user_id:$("cardUser").value,name:$("cardName").value});$("cardMsg").textContent="Kaydedildi: "+x.user.rfid_uid+" → "+x.user.user_id+". Kartı tekrar okutun.";$("cardUid").value="";loadUsers()}catch(e){$("cardMsg").textContent=e.message}};
+async function loadUsers(){if(isAthlete())return;try{const x=await api("/api/users");$("users").replaceChildren(...x.users.map(u=>{const tr=el("tr");for(const v of [u.user_id,u.name||"—",u.rfid_uid||"—",u.sets])tr.append(el("td",{},v));return tr}))}catch(e){$("cardMsg").textContent=e.message}}
+$("saveCard").onclick=async()=>{try{const body={rfid_uid:$("cardUid").value,user_id:$("cardUser").value,name:$("cardName").value};if($("cardPass").value)body.password=$("cardPass").value;const x=await api("/api/users",body);$("cardMsg").textContent="Kaydedildi: "+x.user.rfid_uid+" → "+x.user.user_id+". Kartı tekrar okutun.";$("cardUid").value="";$("cardPass").value="";loadUsers()}catch(e){$("cardMsg").textContent=e.message}};
 $("source").onchange=refresh;$("stFilter").onchange=refresh;
 
 // ---------------- Charts ----------------
@@ -188,7 +213,8 @@ const AV=["#5ab0ff","#ffa857","#3fd0a0","#c792ea","#f3c46b","#ff8a9a"];
 async function loadHistUsers(){const src=$("hSource").value,prev=$("hUser").value;$("histBadge").textContent=SRC_NOTE[src];
   try{const x=await api("/api/history/users?source="+src);
     $("hUser").replaceChildren(...x.users.map(u=>el("option",{value:u.user_id},u.user_id)));
-    if(x.users.some(u=>u.user_id===prev))$("hUser").value=prev;
+    if(isAthlete()&&x.users.some(u=>u.user_id===auth.user_id))$("hUser").value=auth.user_id;
+    else if(x.users.some(u=>u.user_id===prev))$("hUser").value=prev;
     $("profiles").replaceChildren(...(x.users.length?x.users.map((u,i)=>{const b=el("button",{class:"pcard","data-u":u.user_id,type:"button"});
       const av=el("span",{class:"avatar"},(u.name?u.name.split(/\s+/).map(w=>w[0]).join("").slice(0,2):u.user_id.slice(-3)).toUpperCase());av.style.background=AV[i%AV.length];
       const t=el("div");t.append(el("b",{},u.name||u.user_id),el("small",{},u.user_id+" · "+u.sets+" set"));b.append(av,t);
@@ -218,7 +244,7 @@ function drawChart(sets,unit){const svg=$("chart");svg.replaceChildren();if(!set
 $("hSource").onchange=loadHistUsers;$("hUser").onchange=loadHistory;$("hExercise").onchange=loadHistory;
 
 // ---------------- Comparison ----------------
-async function loadCmpUsers(){const src=$("cSource").value;$("cmpBadge").textContent={synthetic:"SENTETİK",real:"GERÇEK",bench:"MASAÜSTÜ TEST"}[src];$("cmpBadge").className="tag "+(src==="real"?"real":src==="synthetic"?"":"warn");
+async function loadCmpUsers(){if(isAthlete())return;const src=$("cSource").value;$("cmpBadge").textContent={synthetic:"SENTETİK",real:"GERÇEK",bench:"MASAÜSTÜ TEST"}[src];$("cmpBadge").className="tag "+(src==="real"?"real":src==="synthetic"?"":"warn");
   try{const x=await api("/api/history/users?source="+src),opts=()=>x.users.map(u=>el("option",{value:u.user_id},u.user_id+(u.name?" · "+u.name:"")));
     const a=$("cA").value,b=$("cB").value;$("cA").replaceChildren(...opts());$("cB").replaceChildren(...opts());
     if(x.users.some(u=>u.user_id===a))$("cA").value=a;if(x.users.length>1)$("cB").value=x.users.some(u=>u.user_id===b)&&b!==$("cA").value?b:x.users[1].user_id;await loadCompare()}catch(e){$("cmpTable").textContent=e.message}}
@@ -271,11 +297,18 @@ function replayFrame(dt){const x=replay.data;if(replay.playing){replay.t+=dt*Num
 $("rPlay").onclick=()=>{if(!replay.data)return;if(replay.t>=replay.dur)replay.t=0;replay.playing=!replay.playing;$("rPlay").textContent=replay.playing?"⏸ Duraklat":"▶ Oynat"};
 $("rSeek").oninput=()=>{if(replay.data){replay.t=$("rSeek").value/1000*replay.dur}};
 $("rSource").onchange=()=>loadReplaySets();$("rSet").onchange=loadReplay;
-$("rSaveLabel").onclick=async()=>{if(!replay.data||!$("rLabel").value)return;try{await api("/api/label",{set_id:replay.data.set.id,label:$("rLabel").value});$("rLabelMsg").textContent="Kaydedildi";loadMotion()}catch(e){$("rLabelMsg").textContent=e.message}};
+$("rSaveLabel").onclick=async()=>{if(!replay.data||!$("rLabel").value)return;try{await api("/api/label",{set_id:replay.data.set.id,label:$("rLabel").value});$("rLabelMsg").textContent="Kaydedildi";if(isCoach())loadMotion()}catch(e){$("rLabelMsg").textContent=e.message}};
 
 // ---------------- AI Coach ----------------
 let coachState=null;
-async function loadCoachUsers(){const src=$("mode").value==="demo"?"synthetic":"real",prev=$("user").value;
+async function loadCoachUsers(){
+  if(isAthlete()){
+    $("user").replaceChildren(el("option",{value:auth.user_id},auth.user_id+(auth.name?" · "+auth.name:"")));
+    $("user").value=auth.user_id;
+    await loadCoach();
+    return;
+  }
+  const src=$("mode").value==="demo"?"synthetic":"real",prev=$("user").value;
   try{const x=await api("/api/history/users?source="+src);
     $("user").replaceChildren(...(x.users.length?x.users.map(u=>el("option",{value:u.user_id},u.user_id+(u.name?" · "+u.name:""))):[el("option",{value:""},"Kayıtlı sporcu yok")]));
     if(x.users.some(u=>u.user_id===prev))$("user").value=prev}catch(e){}
@@ -401,12 +434,57 @@ async function loadMotion(){try{const x=await api("/api/motion/metrics?source="+
     c.append(cmTable(x.random_forest.confusion_matrix,"Confusion matrix · Random Forest",x.labels));if(x.note)c.append(el("p",{class:"muted"},x.note))}}catch(e){$("mCard").textContent=e.message}}
 $("mSource").onchange=loadMotion;$("mTrain").onclick=async()=>{try{await api("/api/motion/train",{source:$("mSource").value})}catch(e){$("mCard").textContent=e.message}loadMotion()};
 
-// ---------------- start ----------------
-route();
-const qs=new URLSearchParams(location.search);   // ?demo=1 (&a=squat&b=hang): start the demo directly (presentations)
-if(qs.get("demo")==="1"){if(EXERCISES.includes(qs.get("a")))$("demoExA").value=qs.get("a");if(EXERCISES.includes(qs.get("b")))$("demoExB").value=qs.get("b");setDemo(true);
-  const warp=Math.min(60,Number(qs.get("warp"))||0);for(let t=0;t<warp;t+=1/60)demo.ath.forEach(x=>x.step(1/60))}   // warp: test aid (skip ahead N s)
-pollLive();setInterval(pollLive,250);refresh();setInterval(refresh,3000);
-loadUsers();loadHistUsers();loadCmpUsers();loadReplaySets();loadCoachUsers();
-setInterval(()=>{if(document.visibilityState==="visible"&&page==="athletes")loadReplaySets(true)},15000);
-requestAnimationFrame(frame);
+// ---------------- start & auth ----------------
+function stopTimers(){timers.forEach(clearInterval);timers=[];}
+function enterApp(me){
+  auth=me;
+  $("loginScreen").hidden=true;
+  document.querySelector(".app").hidden=false;
+  document.body.classList.toggle("role-coach",isCoach());
+  document.body.classList.toggle("role-athlete",isAthlete());
+  $("authUser").textContent=(me.name||me.user_id)+" · "+(isCoach()?"Antrenör":"Sporcu");
+  const athNav=document.querySelector('nav a[data-page="athletes"] span');
+  if(athNav)athNav.textContent=isAthlete()?"Profilim":"Athletes";
+  if(isAthlete()&&demo.on)setDemo(false);
+  stations.forEach(s=>{s.node.hidden=false;const l=document.querySelector(`.link[data-st="${s.i}"]`);if(l)l.hidden=false;});
+  $("vsBanner").hidden=true;$("athLiveNote").hidden=true;
+  route();
+  const qs=new URLSearchParams(location.search);   // ?demo=1 (&a=squat&b=hang): start the demo directly (presentations)
+  if(isCoach()&&qs.get("demo")==="1"){if(EXERCISES.includes(qs.get("a")))$("demoExA").value=qs.get("a");if(EXERCISES.includes(qs.get("b")))$("demoExB").value=qs.get("b");setDemo(true);
+    const warp=Math.min(60,Number(qs.get("warp"))||0);for(let t=0;t<warp;t+=1/60)demo.ath.forEach(x=>x.step(1/60))}   // warp: test aid (skip ahead N s)
+  stopTimers();
+  pollLive();refresh();
+  timers.push(setInterval(pollLive,250),setInterval(refresh,3000),setInterval(()=>{if(document.visibilityState==="visible"&&page==="athletes")loadReplaySets(true)},15000));
+  loadHistUsers();loadReplaySets();loadCoachUsers();
+  if(isCoach()){loadUsers();loadCmpUsers();}
+}
+$("loginForm").onsubmit=async ev=>{
+  ev.preventDefault();
+  $("loginErr").hidden=true;$("loginBtn").disabled=true;
+  try{
+    const x=await api("/api/login",{user_id:$("loginUser").value.trim(),password:$("loginPass").value});
+    $("loginPass").value="";
+    enterApp({authenticated:true,user_id:x.user_id,role:x.role,name:x.name,local:auth.local});
+  }catch(e){
+    $("loginErr").textContent=e.message;$("loginErr").hidden=false;
+  }finally{$("loginBtn").disabled=false;}
+};
+$("logoutBtn").onclick=async()=>{
+  try{await api("/api/logout",{});}catch(e){}
+  stopTimers();
+  if(demo.on)setDemo(false);
+  auth={authenticated:false,user_id:null,role:null,name:null,local:auth.local};
+  document.body.classList.remove("role-coach","role-athlete");
+  document.querySelector(".app").hidden=true;
+  $("loginScreen").hidden=false;
+  $("loginUser").focus();
+};
+(async()=>{
+  try{
+    const me=await api("/api/me");
+    auth=me;
+    if(me.authenticated) enterApp(me);
+    else{ $("loginScreen").hidden=false; document.querySelector(".app").hidden=true; }
+  }catch(e){ $("loginScreen").hidden=false; document.querySelector(".app").hidden=true; }
+  requestAnimationFrame(frame);
+})();

@@ -10,7 +10,7 @@
 
 enum Exercise : uint8_t { EX_PUSHUP=0, EX_SQUAT=1, EX_PLANK=2, EX_HANG=3, EX_COUNT=4 };
 inline const char* exKey(uint8_t e){static const char* k[]={"pushup","squat","plank","hang"};return e<EX_COUNT?k[e]:"?";}
-inline const char* exLabel(uint8_t e){static const char* k[]={"SINAV","SQUAT","PLANK","HANG"};return e<EX_COUNT?k[e]:"?";}
+inline const char* exLabel(uint8_t e){static const char* k[]={"PUSHUP","SQUAT","PLANK","HANG"};return e<EX_COUNT?k[e]:"?";}
 inline bool exIsReps(uint8_t e){return e==EX_PUSHUP||e==EX_SQUAT;}
 inline int exFromKey(const char* s){for(int i=0;i<EX_COUNT;i++){const char*k=exKey(i);int j=0;while(k[j]&&k[j]==s[j])j++;if(!k[j]&&!s[j])return i;}return -1;}
 

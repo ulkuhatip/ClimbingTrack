@@ -49,45 +49,94 @@ static void ack(int stn,const char* cmd,bool ok,const char* msg){
 // ---- istasyon islemleri (seri komut, joystick ve Wi-Fi ayni fonksiyonlari kullanir) ----
 void startStation(uint8_t i,uint32_t now){
   Station& s=st[i];
-  if(!s.start(now)){ui.say(s.hasUser()?"Zaten calisiyor":"Once kart okut",now);bz.play(SND_ERROR,0,1,now);return;}
+  if(!s.start(now)){ui.say(s.hasUser()?"Already running":"Scan card first",now);bz.play(SND_ERROR,0,1,now);return;}
   char m[24];snprintf(m,24,"IST%u START",s.id);ui.say(m,now,900);
   bz.play(SND_START,s.id,2,now);
+  ui.syncMode(now);
 }
 void stopStation(uint8_t i,uint32_t now){
   Station& s=st[i]; bool valid; float act;
   if(!s.stop(now,valid,act))return;
-  char m[24];snprintf(m,24,valid?"IST%u bitti %.0f":"IST%u GECERSIZ",s.id,act);ui.say(m,now);
+  char m[24];snprintf(m,24,valid?"IST%u done %.0f":"IST%u INVALID",s.id,act);ui.say(m,now);
   bz.play(valid?SND_STOP:SND_INVALID,s.id,3,now);
+  ui.syncMode(now);
+}
+void cancelStation(uint8_t i,uint32_t now){
+  Station& s=st[i];
+  if(!s.cancel(now))return;
+  ui.say("Cancelled",now);
+  bz.play(SND_INVALID,s.id,2,now);
+  ui.syncMode(now);
+}
+void startRace(uint32_t now){
+  if(NST<2||!st[0].hasUser()||!st[1].hasUser()||st[0].running()||st[1].running()){
+    ui.say("Need 2 idle users",now);bz.play(SND_ERROR,0,1,now);return;
+  }
+  st[1].setExercise(st[0].ex);
+  st[1].target[st[1].ex]=st[0].target[st[0].ex];
+  st[0].start(now);
+  st[1].start(now);
+  ui.say("VS START!",now,900);
+  bz.play(SND_START,0,2,now);
+  ui.syncMode(now);
+}
+void finishRace(uint32_t now){
+  bool v0=false,v1=false; float a0=0,a1=0;
+  float d0=st[0].running()?(now-st[0].setStart)/1000.0f:0;
+  float d1=st[1].running()?(now-st[1].setStart)/1000.0f:0;
+  if(st[0].running()) st[0].stop(now,v0,a0);
+  if(st[1].running()) st[1].stop(now,v1,a1);
+  ui.setRaceResult(st[0].ex,dispName(st[0]),a0,d0,dispName(st[1]),a1,d1,st[0].target[st[0].ex]);
+  bz.play(SND_STOP,0,3,now);
+  ui.syncMode(now);
+}
+void cancelRace(uint32_t now){
+  bool any=false;
+  if(st[0].running()){st[0].cancel(now);any=true;}
+  if(st[1].running()){st[1].cancel(now);any=true;}
+  if(any){ui.say("Race cancelled",now);bz.play(SND_INVALID,0,2,now);}
+  ui.syncMode(now);
 }
 // Ayni kullanici ayni anda iki istasyonda olamaz (kayitlar karismasin).
 bool assignUser(uint8_t idx,const char* user,const char* name,const char* uid,bool fromCard){
   uint32_t now=millis(); Station& s=st[idx]; char m[24];
-  if(s.running()){ui.say("Set suruyor",now);bz.play(SND_ERROR,0,1,now);return false;}
+  if(s.running()){ui.say("Set running",now);bz.play(SND_ERROR,0,1,now);return false;}
   for(uint8_t j=0;j<NST;j++){
     if(j==idx||strcmp(st[j].user,user)!=0)continue;
-    if(st[j].running()){snprintf(m,24,"%s IST%u'de aktif",user,st[j].id);ui.say(m,now);bz.play(SND_ERROR,0,1,now);
+    if(st[j].running()){snprintf(m,24,"%s busy IST%u",user,st[j].id);ui.say(m,now);bz.play(SND_ERROR,0,1,now);
       char b[160];snprintf(b,sizeof b,"{\"type\":\"error\",\"station_id\":%u,\"msg\":\"user %s busy on station %u\"}",s.id,user,st[j].id);emitJson(b,true);return false;}
     st[j].logout();   // bosta ise diger istasyondan alinir
   }
-  if(!s.setUser(user,name,uid)){ui.say("Gecersiz kullanici",now);return false;}
+  if(!s.setUser(user,name,uid)){ui.say("Invalid user",now);return false;}
   snprintf(m,24,"IST%u: %s",s.id,(name&&name[0])?name:user);ui.say(m,now);
   if(fromCard)bz.play(SND_CARD,s.id,1,now);
   char b[220];
   snprintf(b,sizeof b,"{\"type\":\"event\",\"station_id\":%u,\"event\":\"user\",\"user_id\":\"%s\",\"rfid_uid\":\"%s\",\"session_id\":\"%s\"}",s.id,s.user,s.uid,s.session);
   emitJson(b,true);
+  ui.syncMode(now);
   return true;
 }
 static void onCard(const char* uid,uint32_t now){
-  uint8_t i=ui.sel; Station& s=st[i];
+  for(uint8_t j=0;j<NST;j++){
+    if(st[j].running()){ui.say("Workout active",now);bz.play(SND_ERROR,0,1,now);return;}
+  }
+  for(uint8_t j=0;j<NST;j++){
+    if(st[j].hasUser()&&strcmp(st[j].uid,uid)==0){ui.say("Already logged in",now);bz.play(SND_ERROR,0,1,now);return;}
+  }
+  uint8_t i=0;
+  if(!st[0].hasUser()) i=0;
+  else if(NST>1&&!st[1].hasUser()) i=1;
+  else if(NST>1){ui.say("2 users active",now);bz.play(SND_ERROR,0,1,now);return;}
+  else i=0;
+  Station& s=st[i];
   char b[120];snprintf(b,sizeof b,"{\"type\":\"rfid\",\"station_id\":%u,\"uid\":\"%s\"}",s.id,uid);emitJson(b,true);
-  if(s.running()){ui.say("Set suruyor: kart yok",now);bz.play(SND_ERROR,0,1,now);return;}
   for(const KnownCard& k:KNOWN_CARDS) if(strcmp(k.uid,uid)==0){assignUser(i,k.user,k.name,uid,true);return;}
-  strcpy(pendingCard[i],uid);pendingAt[i]=now;ui.say("Kart soruluyor (PC)",now,2500);
+  strcpy(pendingCard[i],uid);pendingAt[i]=now;ui.say("Checking card (PC)",now,2500);
 }
 
 // ---- komutlar ----
 static void help(){
-  Serial.println("{\"type\":\"info\",\"msg\":\"Komutlar: S1|S2 USER U01 [isim] | S1 LOGOUT | S1 EX pushup|squat|plank|hang | S1 TARGET 10 | S1 REST 60 | S1 CAL a b | S1 START | S1 STOP | S1 SESSION NEW|id | SEL 1|2 | STATUS | CARD n uid user [isim] | CARDUNKNOWN n uid. Onek yoksa secili istasyon.\"}");
+  Serial.println("{\"type\":\"info\",\"msg\":\"Komutlar: S1|S2 USER U01 [isim] | S1 LOGOUT | S1 EX pushup|squat|plank|hang | S1 TARGET 10 | S1 REST 60 | S1 CAL a b | S1 START | S1 STOP | S1 CANCEL | S1 SESSION NEW|id | SEL 1|2 | STATUS | CARD n uid user [isim] | CARDUNKNOWN n uid. Onek yoksa secili istasyon.\"}");
 }
 static void command(char* line){
   while(*line==' ')++line;
@@ -121,7 +170,8 @@ static void command(char* line){
   Station& s=st[i]; int id=s.id;
   if(!strcmp(c,"START")){startStation(i,now);ack(id,"START",s.running(),"");return;}
   if(!strcmp(c,"STOP")){bool was=s.running();stopStation(i,now);ack(id,"STOP",was,"");return;}
-  if(!strcmp(c,"LOGOUT")){bool ok=!s.running();s.logout();ack(id,"LOGOUT",ok,"");return;}
+  if(!strcmp(c,"CANCEL")){bool was=s.running();cancelStation(i,now);ack(id,"CANCEL",was,"");return;}
+  if(!strcmp(c,"LOGOUT")){bool ok=!s.running();s.logout();ui.syncMode(now);ack(id,"LOGOUT",ok,"");return;}
   if(s.running()&&strncmp(c,"TARGET ",7)){ack(id,c,false,"stop the set first");return;}
   rest[0]=0;
   if(sscanf(c,"USER %32s %63[^\n]",a,rest)>=1){ack(id,"USER",assignUser(i,a,rest,"",false),a);return;}
@@ -174,7 +224,7 @@ void setup(){
   for(uint8_t i=0;i<2;i++)st[i].init(i+1);
   st[1].ex=EX_SQUAT;   // varsayilan: iki istasyon farkli egzersiz (menuden degisir)
   pinMode(PIN_JOY_SW,INPUT_PULLUP);
-  bz.begin(); ui.begin(); rfidSetup(); us.begin(); netBegin();
+  bz.begin(); ui.begin(); ui.syncMode(millis()); rfidSetup(); us.begin(); netBegin();
   char b[160];
   snprintf(b,sizeof b,"{\"type\":\"hello\",\"fw\":\"%s\",\"boot\":\"%s\",\"stations\":%u,\"wifi\":%s,\"slot_ms\":%d}",FW_VERSION,g_bootId,NST,ENABLE_WIFI?"true":"false",SENSOR_SLOT_MS);
   emitJson(b,true);

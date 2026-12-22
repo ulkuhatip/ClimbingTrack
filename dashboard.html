@@ -5,16 +5,27 @@
 <script type="module" src="/static/dashboard.js"></script>
 <!-- three.module.min.js: Three.js r160 (MIT), yerel kopya: internet gerekmez -->
 </head><body>
-<div class="app">
+<div id="loginScreen" class="login-wrap" hidden>
+  <form id="loginForm" class="login-card">
+    <div class="brand login-brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20 9.5 8l4 6 2.5-4L21 20z"/></svg></span><div><b>ClimbTrack</b><small>Motion Analysis · Giriş</small></div></div>
+    <p class="sub">Rolünüze göre antrenör paneli veya kişisel sporcu ekranı açılır.</p>
+    <div id="loginErr" class="banner bad" hidden></div>
+    <label>Kullanıcı adı / Sporcu ID<input id="loginUser" autocomplete="username" placeholder="coach veya U01" required></label>
+    <label>Şifre<input id="loginPass" type="password" autocomplete="current-password" placeholder="••••" required></label>
+    <button id="loginBtn" type="submit" class="btn wide">Giriş yap</button>
+    <p class="login-hint">Antrenör: <code>coach</code> / <code>coach123</code> · Sporcu: <code>U01</code> / <code>1234</code> (demo: <code>D00</code> / <code>1234</code>)</p>
+  </form>
+</div>
+<div class="app" hidden>
 <aside class="side">
   <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20 9.5 8l4 6 2.5-4L21 20z"/></svg></span><div><b>ClimbTrack</b><small>Motion Analysis</small></div></div>
   <nav>
     <a href="#live" data-page="live"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Live Training</span></a>
     <a href="#athletes" data-page="athletes"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.8 3.3-6 6.5-6s5.9 2.2 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.3 2.7 3.6 6"/></svg><span>Athletes</span></a>
     <a href="#coach" data-page="coach"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></svg><span>AI Coach</span></a>
-    <a href="#lab" data-page="lab"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.3 1.3 0 0 0 1.1 2h12.8a1.3 1.3 0 0 0 1.1-2L14 9V3M7 15h10"/></svg><span>Model Lab</span></a>
+    <a href="#lab" data-page="lab" class="coachOnly"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.3 1.3 0 0 0 1.1 2h12.8a1.3 1.3 0 0 0 1.1-2L14 9V3M7 15h10"/></svg><span>Model Lab</span></a>
   </nav>
-  <div class="sidefoot"><span id="viewMode" class="chip">yerel</span><span id="clock"></span></div>
+  <div class="sidefoot"><span id="authUser" class="chip ok">—</span><span id="viewMode" class="chip">yerel</span><span id="clock"></span><button id="logoutBtn" class="btn ghost logout-btn" type="button">Çıkış</button></div>
 </aside>
 
 <main>
@@ -22,10 +33,13 @@
 <section class="page" id="page-live">
   <header class="phead">
     <div><h1>Live Training</h1><p class="sub">İki istasyon · canlı hareket, tekrar, süre ve dinlenme</p></div>
-    <div class="demoCtl">
+    <div class="demoCtl coachOnly">
       <button id="demoToggle" class="btn ghost"><span class="dot"></span><span>Demo modunu başlat</span></button>
     </div>
   </header>
+
+  <div id="vsBanner" class="vsbanner coachOnly" hidden><strong>Yarışma Modu · İstasyon 1 vs İstasyon 2</strong><span id="vsText">İki sporcu aynı anda çalışıyor</span></div>
+  <div id="athLiveNote" class="banner" hidden>Canlı takip için cihazda RFID kartınızı okutun.</div>
 
   <div class="links" id="links">
     <div class="link" data-st="1"><i class="led"></i><div><b>İstasyon 1</b><small class="ltext">—</small></div><div class="lmeta"><span class="lrate">—</span><small>ölçüm/sn</small></div></div>
@@ -70,7 +84,7 @@
     <label class="inline">Veri kaynağı<select id="hSource"><option value="synthetic">Sentetik demo verisi</option><option value="real">Gerçek (sensör + manuel)</option><option value="bench">Masaüstü sensör testi</option></select></label>
   </header>
   <div class="srcnote" id="histBadge"></div>
-  <div class="profiles" id="profiles"></div>
+  <div class="profiles coachOnly" id="profiles"></div>
 
   <div class="grid2">
     <div class="card"><h3>Profil</h3><div id="userCard" class="ucard">Sporcu seçilmedi.</div></div>
@@ -80,7 +94,7 @@
       <svg id="chart" viewBox="0 0 720 260" role="img" aria-label="Set bazında hedef ve gerçekleşen performans"></svg><div id="tip"></div></div></div>
   </div>
 
-  <div class="card"><div class="chead"><h3>Sporcu karşılaştırması</h3><span class="tag" id="cmpBadge">SENTETİK</span></div>
+  <div class="card coachOnly" id="cmpCard"><div class="chead"><h3>Sporcu karşılaştırması</h3><span class="tag" id="cmpBadge">SENTETİK</span></div>
     <div class="row"><label>Veri kaynağı<select id="cSource"><option value="synthetic">Sentetik demo verisi</option><option value="bench">Masaüstü sensör testi</option><option value="real">Gerçek (sensör + manuel)</option></select></label>
     <label>Egzersiz<select id="cExercise"></select></label><label>Sporcu A<select id="cA"></select></label><label>Sporcu B<select id="cB"></select></label></div>
     <div class="grid2 wide"><div class="ucard" id="cmpTable"></div><div class="chartbox"><svg id="cmpChart" viewBox="0 0 720 260" role="img" aria-label="Sporcu karşılaştırma grafiği"></svg></div></div>
@@ -94,7 +108,7 @@
     <div><div class="chartbox"><svg id="rChart" viewBox="0 0 720 240" role="img" aria-label="Mesafe-zaman grafiği"></svg></div>
     <input type="range" id="rSeek" min="0" max="1000" value="0" aria-label="Replay konumu">
     <p id="rInfo" class="muted"></p>
-    <div class="row localOnly"><label>Hareket örüntüsü etiketi<select id="rLabel"><option value="">— seç —</option><option value="duzgun">düzgün (kontrollü, tam aralık)</option><option value="yarim">yarım hareket</option><option value="hizli">hızlı / aceleci</option><option value="duzensiz">düzensiz</option><option value="kopmali">pozisyondan kopmalı</option></select></label><button id="rSaveLabel" class="btn ghost">Etiketi kaydet</button><span id="rLabelMsg" class="muted"></span></div>
+    <div class="row localOnly coachOnly"><label>Hareket örüntüsü etiketi<select id="rLabel"><option value="">— seç —</option><option value="duzgun">düzgün (kontrollü, tam aralık)</option><option value="yarim">yarım hareket</option><option value="hizli">hızlı / aceleci</option><option value="duzensiz">düzensiz</option><option value="kopmali">pozisyondan kopmalı</option></select></label><button id="rSaveLabel" class="btn ghost">Etiketi kaydet</button><span id="rLabelMsg" class="muted"></span></div>
     </div></div>
   </div>
 
@@ -104,8 +118,8 @@
     <div class="tablewrap"><table><thead><tr><th>Zaman</th><th>İst.</th><th>Sporcu</th><th>Seans</th><th>Set</th><th>Egzersiz</th><th>Hedef</th><th>Ölçülen</th><th>Yarım</th><th>Tekrar süresi</th><th>Tempo</th><th>Hareket aralığı</th><th>Tutarlılık</th><th>Dinlenme</th><th>Kaynak</th></tr></thead><tbody id="records"></tbody></table></div>
   </div>
 
-  <div class="card localOnly"><div class="chead"><h3>RFID kartları</h3><span id="lastCard" class="muted">Son okunan kart: —</span></div>
-    <div class="row"><label>Kart UID<input id="cardUid" placeholder="62685B51" size="12"></label><label>Sporcu kodu<input id="cardUser" placeholder="U01" size="8"></label><label>İsim (isteğe bağlı)<input id="cardName" size="16"></label><button id="saveCard" class="btn">Kartı kaydet</button></div><p id="cardMsg" class="muted"></p>
+  <div class="card localOnly coachOnly" id="rfidCard"><div class="chead"><h3>RFID kartları</h3><span id="lastCard" class="muted">Son okunan kart: —</span></div>
+    <div class="row"><label>Kart UID<input id="cardUid" placeholder="62685B51" size="12"></label><label>Sporcu kodu<input id="cardUser" placeholder="U01" size="8"></label><label>İsim (isteğe bağlı)<input id="cardName" size="16"></label><label>Şifre (isteğe bağlı)<input id="cardPass" type="password" placeholder="1234" size="10"></label><button id="saveCard" class="btn">Kartı kaydet</button></div><p id="cardMsg" class="muted"></p>
     <div class="tablewrap short"><table><thead><tr><th>Sporcu</th><th>İsim</th><th>Kart UID</th><th>Gerçek/masaüstü set</th></tr></thead><tbody id="users"></tbody></table></div>
   </div>
 </section>
@@ -115,7 +129,7 @@
   <header class="phead">
     <div><h1>AI Coach</h1><p class="sub">Kişisel analiz, sonraki set tahmini ve sınırlar içinde hedef önerisi</p></div>
     <div class="row tight"><label>Model<select id="mode"><option value="demo">Sentetik demo modeli</option><option value="real">Gerçek veri modeli</option></select></label>
-      <label>Sporcu<select id="user"></select></label><label>Egzersiz<select id="exercise"></select></label></div>
+      <label class="coachOnly">Sporcu<select id="user"></select></label><label>Egzersiz<select id="exercise"></select></label></div>
   </header>
   <div class="banner" id="modeWarning"></div>
 

@@ -27,6 +27,14 @@ inline bool safeName(const char* s){
 // JSON icin sayi: NaN/gecersiz -> null
 inline void jnum(char* b,size_t n,float v,int dec){ if(v!=v||v<-1e6||v>1e6)snprintf(b,n,"null"); else snprintf(b,n,"%.*f",dec,v); }
 
+struct LastResult {
+  bool has=false;
+  uint8_t ex=EX_PUSHUP;
+  float actual=0, target=0, durS=0;
+  uint16_t half=0;
+  bool valid=false;
+};
+
 struct Station {
   uint8_t id=1;
   char user[33]="", name[21]="", uid[21]="", session[33]="";
@@ -36,6 +44,7 @@ struct Station {
   Calib cal[EX_COUNT];
   uint16_t setIndex=1, sessionNo=0;
   Motion motion;
+  LastResult lastRes;
   // zaman
   uint32_t setStart=0, stopAt=0; bool hasStop=false;   // gercek dinlenme: onceki STOP -> bu START
   float lastRestS=0; bool lastRestMeasured=false;
@@ -65,7 +74,7 @@ struct Station {
     if(changed||!session[0])newSession();
     return true;
   }
-  void logout(){ if(running())return; user[0]=name[0]=uid[0]=0; session[0]=0; hasStop=false; state=ST_IDLE; }
+  void logout(){ if(running())return; user[0]=name[0]=uid[0]=0; session[0]=0; hasStop=false; state=ST_IDLE; lastRes=LastResult(); }
   bool setExercise(int e){ if(running()||e<0||e>=EX_COUNT)return false; if(e!=ex){ex=e;} return true; }
 
   bool start(uint32_t now){
@@ -91,6 +100,7 @@ struct Station {
     act=exIsReps(ex)?(float)m.full:m.holdLongestS;
     // Gecerlilik: olcumlerin en az %70'i gecerli; tekrar modunda baslangic konumu en az bir kez dogrulandi.
     valid=motion.anyValid && m.invalidRatio<=0.30f && (!exIsReps(ex)||motion.armed);
+    lastRes={true,ex,act,target[ex],m.setDurS,m.half,valid};
     static char b[1800]; char n1[16],n2[16],n3[16],n4[16],n5[16],n6[16],n7[16],n8[16],n9[16];
     jnum(n1,16,m.repMeanS,2);jnum(n2,16,m.repStdS,2);jnum(n3,16,m.romMeanCm,1);jnum(n4,16,m.romStdCm,1);
     jnum(n5,16,m.tempoRpm,1);jnum(n6,16,m.consistency>=0?m.consistency:NAN,1);jnum(n7,16,m.holdStabCm>=0?m.holdStabCm:NAN,1);
@@ -115,6 +125,19 @@ struct Station {
     emitJson(b,true);
     state=ST_REST; stopAt=now; hasStop=true; lastRestTick=-1;
     ++setIndex;
+    return true;
+  }
+
+  // CANCEL: aktif seti iptal eder. Set JSON'u gondermez, setIndex artirmaz, dinlenme baslatmaz.
+  bool cancel(uint32_t now){
+    if(!running())return false;
+    char b[220];
+    snprintf(b,sizeof b,"{\"type\":\"event\",\"station_id\":%u,\"event\":\"cancel\",\"user_id\":\"%s\",\"session_id\":\"%s\",\"set_index\":%u}",
+      id,user,session,setIndex);
+    emitJson(b,false);
+    MotionCfg k=motion.cfg; motion=Motion(); motion.cfg=k;
+    state=ST_IDLE; targetDone=false; lastHoldTick=-1;
+    sendLive(now);
     return true;
   }
 

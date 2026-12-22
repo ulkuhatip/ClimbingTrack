@@ -58,16 +58,22 @@ int main(){
   setvbuf(stdout,nullptr,_IONBF,0);
   setup(); run(300);
   assert(saw("\"type\":\"hello\"")&&saw("\"stations\":2"));
-  // ---- 1) Kartlar: secili istasyona atanir ----
+  assert(ui.scr==SCR_WELCOME);
+  // ---- 1) Kartlar: 1. kart -> IST1 (single), 2. kart -> IST2 (otomatik VS/split) ----
   card("62685B51");                                         // arkadasin kartlari (config.h KNOWN_CARDS)
   assert(!strcmp(st[0].user,"U01") && !strcmp(st[0].uid,"62685B51"));
-  tap(joyX,4095); assert(ui.sel==1);                        // SAG: Istasyon 2 secildi
+  assert(ui.scr==SCR_SINGLE_MENU);
   card("E0544558"); assert(!strcmp(st[1].user,"U02"));
+  assert(ui.scr==SCR_COMP_MENU);
   assert(strcmp(st[0].session,st[1].session)!=0);           // ayri seanslar
-  // bilinmeyen kart: PC'ye sorulur; PC "CARD" ile cevap verirse atanir
+  // iki kullanici doluyken ucuncu kart reddedilir
+  card("A1B2C3D4"); assert(ui.scr==SCR_COMP_MENU && !strcmp(st[1].user,"U02"));
+  // IST2 logout -> tek kullanici menusune doner; bilinmeyen kart PC'ye sorulur
+  cmd("S2 LOGOUT"); assert(ui.scr==SCR_SINGLE_MENU);
   card("A1B2C3D4"); assert(saw("{\"type\":\"rfid\",\"station_id\":2,\"uid\":\"A1B2C3D4\"}"));
   cmd("CARD 2 A1B2C3D4 U07 Ayse Y"); assert(!strcmp(st[1].user,"U07") && !strcmp(st[1].name,"Ayse Y"));
-  card("E0544558"); assert(!strcmp(st[1].user,"U02"));       // geri U02
+  assert(ui.scr==SCR_COMP_MENU);
+  cmd("S2 LOGOUT"); card("E0544558"); assert(!strcmp(st[1].user,"U02"));       // geri U02
   // ---- 2) Ayarlar: istasyon onekli komutlar ----
   cmd("S1 EX pushup"); cmd("S1 TARGET 3"); cmd("S2 EX plank"); cmd("S2 CAL 12 45"); cmd("S2 TARGET 4");
   assert(st[0].ex==EX_PUSHUP && st[1].ex==EX_PLANK && st[1].cal[EX_PLANK].b==45 && st[0].target[EX_PUSHUP]==3);
@@ -83,11 +89,11 @@ int main(){
   dist[12]=30;                                              // IST2 plank pozisyonu
   pushRep(); pushRep();
   assert(st[0].motion.full==2 && st[1].motion.holding);
-  // IST2'nin menusu acikken IST1 saymaya devam eder
-  press(); assert(ui.inMenu && ui.sel==1);
-  tap(joyY,0); tap(joyY,0);                                 // menude gezin
+  // Popup (Finish/Cancel) acikken IST1 saymaya devam eder
+  press(); assert(ui.scr==SCR_WORK_POPUP);
+  tap(joyY,0); tap(joyY,4095);                              // popup icinde gezin
   pushRep();
-  assert(st[0].motion.full==3 && ui.inMenu);
+  assert(st[0].motion.full==3 && ui.scr==SCR_WORK_POPUP);
   // yarim tekrar ve gecersiz olcum
   pushRep(25); assert(st[0].motion.half==1 && st[0].motion.full==3);
   dist[22]=-1; run(300); dist[22]=5; run(85); dist[22]=34; run(500);   // yanki yok + tek parazit
@@ -106,25 +112,33 @@ int main(){
     std::string j=Serial.out.substr(p,Serial.out.find('\n',p)-p);
     if(has(j,"\"station_id\":1,"))assert(!has(j,"\"U02\"")); else assert(!has(j,"\"U01\""));
   }
-  // ---- 5) STOP: IST1 seri komut, IST2 joystick menusu ----
+  // ---- 5) STOP: IST1 seri komut, IST2 seri komut ----
   cmd("S1 STOP");
   std::string s1=lastOf("set",1); std::cout<<"SET1: "<<s1<<"\n";
   assert(has(s1,"\"user_id\":\"U01\"")&&has(s1,"\"rfid_uid\":\"62685B51\"")&&has(s1,"\"exercise\":\"pushup\"")&&num(s1,"actual")==3&&has(s1,"\"valid\":true"));
   assert(num(s1,"full_reps")==3&&num(s1,"half_reps")==1&&num(s1,"rom_mean_cm")>8&&num(s1,"tempo_rpm")>0&&has(s1,"\"reps\":[["));
   assert(st[1].running());                                  // IST1'in STOP'u IST2'yi etkilemez
-  while(ui.row!=MR_ACTION)tap(joyY,4095);
-  press();
+  cmd("S2 STOP");
   std::string s2=lastOf("set",2); std::cout<<"SET2: "<<s2<<"\n";
   assert(has(s2,"\"user_id\":\"U02\"")&&has(s2,"\"exercise\":\"plank\"")&&has(s2,"\"valid\":true"));
   float longest=num(s2,"actual");
   assert(longest>6&&longest<10&&num(s2,"hold_breaks")==1&&num(s2,"hold_total_s")>longest+1.5);   // ilk tutus en uzun; kopmadan sonra ikinci tutus
+  // ---- 5b) CANCEL: set JSON'u uretmez, setIndex artmaz ----
+  size_t mc=Serial.out.size();
+  cmd("S1 START"); assert(st[0].running());
+  press(); assert(ui.scr==SCR_WORK_POPUP);
+  tap(joyY,4095); assert(ui.pRow==PR_CANCEL);
+  press(); assert(!st[0].running() && ui.scr==SCR_COMP_MENU);
+  assert(Serial.out.find("\"type\":\"set\"",mc)==std::string::npos);
+  assert(saw("\"event\":\"cancel\"",mc));
+  assert(st[0].setIndex==2);
   // ---- 6) Gercek dinlenme: IST1 STOP -> 20 sn -> START ----
   run(20000); cmd("S1 START");
   std::string ev=Serial.out.substr(Serial.out.rfind("\"event\":\"start\""));
   assert(has(ev,"\"rest_measured\":true")); float r=num(ev,"rest_before_s"); assert(r>20&&r<23);
-  // IST1 set suruyor, IST2 bosta: U01 kartini IST2'ye okut -> reddedilir (ayni sporcu iki istasyonda olamaz)
-  assert(ui.sel==1 && !st[1].running()); card("62685B51");
-  assert(!strcmp(st[1].user,"U02") && saw("user U01 busy on station 1"));
+  // IST1 set suruyor: kart okutma reddedilir
+  card("62685B51");
+  assert(!strcmp(st[1].user,"U02"));
   // ---- 7) Sensor kopmasi: IST1 yanki yok -> canli mesajda sensor_ok=false, distance=null; set gecersiz ----
   dist[22]=-1; run(2500);
   std::string l=lastOf("live",1); assert(has(l,"\"sensor_ok\":false")&&has(l,"\"distance\":null"));

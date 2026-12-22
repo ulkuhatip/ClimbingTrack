@@ -8,7 +8,7 @@ Security model (class prototype on a trusted hotspot, plain HTTP, not encrypted)
 - Other LAN devices need the token once (/login?token=...), get an HttpOnly cookie and can only VIEW (GET).
 - The ESP32 posts to /api/ingest with the X-ClimbTrack-Token header (same token).
 """
-import argparse,datetime,hashlib,hmac,json,os,re,secrets,time
+import argparse,base64,datetime,hashlib,hmac,json,os,re,secrets,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse,parse_qs
@@ -21,11 +21,32 @@ STATIC=ROOT/"static"
 TOKEN=os.environ.get("CLIMBTRACK_TOKEN","")
 INGEST_SOURCE="bench"     # Wi-Fi records default to desk-test source; real data needs an explicit choice
 COOKIE="ct_auth"
+SESSION_COOKIE="ct_session"
 COOKIE_SECRET=secrets.token_hex(16)   # cookie value is derived from the token with a per-run secret
 MODES=("demo","real")
 
 def cookie_value():
     return hmac.new(COOKIE_SECRET.encode(),TOKEN.encode(),hashlib.sha256).hexdigest() if TOKEN else ""
+def make_session_cookie(u):
+    payload={"u":u["user_id"],"r":u.get("role") or "athlete","n":u.get("name") or u["user_id"],"exp":int(time.time())+43200}
+    raw=base64.urlsafe_b64encode(json.dumps(payload,separators=(",",":")).encode("utf-8")).decode("ascii").rstrip("=")
+    sig=hmac.new(COOKIE_SECRET.encode(),raw.encode("ascii"),hashlib.sha256).hexdigest()
+    return f"{raw}.{sig}"
+def parse_session_cookie(cookie_header):
+    for part in (cookie_header or "").split(";"):
+        k,_,v=part.strip().partition("=")
+        if k!=SESSION_COOKIE or "." not in v:continue
+        raw,_,sig=v.partition(".")
+        want=hmac.new(COOKIE_SECRET.encode(),raw.encode("ascii"),hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig,want):return None
+        try:
+            pad="="*((4-len(raw)%4)%4)
+            data=json.loads(base64.urlsafe_b64decode(raw+pad).decode("utf-8"))
+        except (ValueError,TypeError):return None
+        if not isinstance(data,dict) or data.get("exp",0)<time.time():return None
+        if data.get("r") not in ("coach","athlete") or not data.get("u"):return None
+        return data
+    return None
 def dataframe(mode):
     return pd.DataFrame(db.rows("synthetic" if mode=="demo" else ["sensor","manual"]),columns=db.COLS)
 def train(mode):
@@ -121,9 +142,18 @@ def coach(mode,user,exercise):
             "analysis":model.analyze(df,user,exercise) if len(g) else None,"recent":rec,
             "model":model_status(mode)[exercise],"readiness":(ready:=model.readiness(df)[exercise]),
             "data_note":"synthetic" if mode=="demo" else ("real" if ready["ready"] else "insufficient")}
-def live_payload(after):
+def _sanitize_station(r,ath_id):
+    if r.get("user_id")==ath_id:return r
+    busy=bool(r.get("user_id"))
+    return {**r,"user_id":None,"name":None,"user_name":None,"rfid_uid":None,
+            "reps":0,"half_reps":0,"distance":None,"elapsed":None,
+            "hang":None,"hold_longest":0,"in_position":0,"armed":0,
+            "state":"IDLE","status":"IDLE" if r.get("connected") else r.get("status"),
+            "rate_hz":0.0,"busy_other":busy}
+def live_payload(after,ath_id=None):
     st={r["station_id"]:r for r in db.all_live()}
     now=time.time();stations=[];rates=db.sample_rates()
+    allowed=set()
     for i in db.STATIONS:
         r=st.get(i,{"station_id":i})
         age=None
@@ -133,20 +163,38 @@ def live_payload(after):
         r["age_s"]=age
         r["connected"]=age is not None and age<2.5 and r.get("status")!="DISCONNECTED"
         r["rate_hz"]=rates.get(i,0.0)
+        if ath_id is not None:
+            if r.get("user_id")==ath_id:allowed.add(i)
+            else:r=_sanitize_station(r,ath_id)
         stations.append(r)
-    return {"stations":stations,"samples":db.recent_samples(after),"server_time":now}
+    samples=db.recent_samples(after)
+    if ath_id is not None:
+        samples=[p for p in samples if p["station_id"] in allowed]
+    return {"stations":stations,"samples":samples,"server_time":now}
 
 class Handler(BaseHTTPRequestHandler):
     server_version="ClimbTrack"
     def log_message(self,fmt,*args):pass
     def is_local(self):return self.client_address[0] in ("127.0.0.1","::1")
-    def authed(self):
-        if self.is_local():return True
+    def has_lan_cookie(self):
         if not TOKEN:return False
         for part in self.headers.get("Cookie","").split(";"):
             k,_,v=part.strip().partition("=")
             if k==COOKIE and hmac.compare_digest(v,cookie_value()):return True
         return False
+    def session(self):
+        return parse_session_cookie(self.headers.get("Cookie",""))
+    def effective_role(self):
+        s=self.session()
+        if s:return (s["r"],s["u"],s.get("n") or s["u"],True)
+        if self.has_lan_cookie():return ("coach","coach-lan","Antrenör",True)
+        return (None,None,None,False)
+    def authed(self):
+        if self.is_local():return True
+        return self.effective_role()[3]
+    def athlete_id(self):
+        r,u,_,ok=self.effective_role()
+        return u if ok and r=="athlete" else None
     def respond(self,data,status=200,ctype="application/json; charset=utf-8",extra=None):
         body=json.dumps(data,ensure_ascii=False).encode() if isinstance(data,(dict,list)) else data
         self.send_response(status);self.send_header("Content-Type",ctype);self.send_header("Content-Length",str(len(body)))
@@ -158,6 +206,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url=urlparse(self.path);q=parse_qs(url.query)
         arg=lambda k,d="":q.get(k,[d])[0]
+        if url.path=="/api/me":
+            r,u,n,ok=self.effective_role()
+            return self.respond({"authenticated":ok,"user_id":u,"role":r,"name":n,"local":self.is_local()})
         if url.path=="/login":
             if TOKEN and hmac.compare_digest(arg("token"),TOKEN):
                 return self.respond(b"",302,"text/plain",{"Location":"/","Set-Cookie":f"{COOKIE}={cookie_value()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200"})
@@ -165,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({"error":"Invalid token"},403)
         if not self.authed():
             return self.respond("<!DOCTYPE html><meta charset=utf-8><p>ClimbTrack: bu cihazdan izlemek için antrenörün verdiği bağlantıyı açın (…/login?token=…).</p>".encode(),403,"text/html; charset=utf-8")
+        ath=self.athlete_id()
         try:
             if url.path=="/":return self.respond((ROOT/"dashboard.html").read_bytes(),ctype="text/html; charset=utf-8")
             if url.path.startswith("/static/"):
@@ -174,30 +226,58 @@ class Handler(BaseHTTPRequestHandler):
                 if not f.is_file():return self.respond({"error":"Not found"},404)
                 ctype={"js":"text/javascript; charset=utf-8","css":"text/css; charset=utf-8","txt":"text/plain; charset=utf-8"}.get(name.rsplit(".",1)[-1],"application/octet-stream")
                 return self.respond(f.read_bytes(),ctype=ctype)
-            if url.path=="/api/live":return self.respond(live_payload(int(arg("after","0") or 0)))
+            if url.path=="/api/live":return self.respond(live_payload(int(arg("after","0") or 0),ath))
             if url.path=="/api/status":
                 source=arg("source","bench")
                 if source not in db.SOURCES:raise ValueError("Invalid source")
-                return self.respond({"counts":db.counts(),"live":db.get_live(),"stations":db.all_live(),"rows":db.station_sets(source,None,40),"local":self.is_local()})
+                lv=db.get_live();sts=db.all_live();rows=db.station_sets(source,None,40)
+                if ath is not None:
+                    rows=[r for r in rows if r["user_id"]==ath]
+                    sts=[_sanitize_station(r,ath) for r in sts]
+                    lv=_sanitize_station(lv,ath) if lv else {}
+                return self.respond({"counts":db.counts(),"live":lv,"stations":sts,"rows":rows,"local":self.is_local()})
             if url.path=="/api/history/users":
                 source=arg("source","synthetic")
                 if source not in SOURCE_GROUPS:raise ValueError("Invalid source")
-                return self.respond({"source":source,"users":db.source_users(SOURCE_GROUPS[source])})
-            if url.path=="/api/history":return self.respond(history(arg("user"),arg("exercise","pushup"),arg("source","synthetic")))
-            if url.path=="/api/compare":return self.respond(compare([u for u in arg("users").split(",") if u],arg("exercise","pushup"),arg("source","synthetic")))
-            if url.path=="/api/users":return self.respond({"users":db.users()})
-            if url.path=="/api/dataset":return self.respond(dataset())
-            if url.path=="/api/coach":return self.respond(coach(arg("mode","demo"),arg("user"),arg("exercise","pushup")))
-            if url.path=="/api/replay/sets":return self.respond({"sets":db.replay_sets(arg("source","bench"))})
-            if url.path=="/api/replay":return self.respond(replay(arg("set_id","0")))
+                us=db.source_users(SOURCE_GROUPS[source])
+                if ath is not None:us=[u for u in us if u["user_id"]==ath]
+                return self.respond({"source":source,"users":us})
+            if url.path=="/api/history":
+                if ath is not None and arg("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                return self.respond(history(arg("user"),arg("exercise","pushup"),arg("source","synthetic")))
+            if url.path=="/api/compare":
+                if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
+                return self.respond(compare([u for u in arg("users").split(",") if u],arg("exercise","pushup"),arg("source","synthetic")))
+            if url.path=="/api/users":
+                if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
+                return self.respond({"users":db.users()})
+            if url.path=="/api/dataset":
+                if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
+                return self.respond(dataset())
+            if url.path=="/api/coach":
+                if ath is not None and arg("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                return self.respond(coach(arg("mode","demo"),arg("user"),arg("exercise","pushup")))
+            if url.path=="/api/replay/sets":
+                rs=db.replay_sets(arg("source","bench"))
+                if ath is not None:rs=[s for s in rs if s["user_id"]==ath]
+                return self.respond({"sets":rs})
+            if url.path=="/api/replay":
+                sid=int(arg("set_id","0"))
+                if ath is not None:
+                    row=db.set_row(sid)
+                    if row is not None and row["user_id"]!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                return self.respond(replay(sid))
             if url.path=="/api/limits":
+                if ath is not None and arg("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
                 return self.respond({"limits":db.get_limits(db.check_user_id(arg("user")),_ex(arg("exercise","pushup")))})
             if url.path=="/api/metrics":
+                if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
                 mode=arg("mode","demo")
                 if mode not in MODES:raise ValueError("Invalid mode")
                 path=ART/f"{mode}_metrics.json"
                 return self.respond(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"warning":"Model not trained","models":{}})
             if url.path=="/api/motion/metrics":
+                if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
                 src=arg("source","bench")
                 if src not in ("bench","sensor"):raise ValueError("Invalid source")
                 path=ART/f"motion_{src}_metrics.json"
@@ -208,9 +288,16 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:return self.respond({"error":str(e)},400)
     def do_POST(self):
         path=urlparse(self.path).path
+        ath=self.athlete_id()
+        if path=="/api/logout":
+            return self.respond({"ok":True},200,extra={"Set-Cookie":f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
         if path=="/api/ingest":
             if not TOKEN or not hmac.compare_digest(self.headers.get("X-ClimbTrack-Token",""),TOKEN):
                 return self.respond({"error":"Unauthorized"},403)
+        elif path=="/api/login":
+            pass
+        elif ath is not None and path in ("/api/predict","/api/recommend"):
+            pass
         elif not self.is_local():
             return self.respond({"error":"Read-only from other devices: changes only on the dashboard PC"},403)
         try:
@@ -218,16 +305,29 @@ class Handler(BaseHTTPRequestHandler):
             limit=65536 if path=="/api/ingest" else 8192
             if length<1 or length>limit:raise ValueError("Invalid request size")
             d=json.loads(self.rfile.read(length))
+            if path=="/api/login":
+                u=db.authenticate(d.get("user_id",""),d.get("password","")) if isinstance(d,dict) else None
+                if not u:
+                    time.sleep(0.5)
+                    return self.respond({"error":"Geçersiz kullanıcı adı veya şifre"},403)
+                ck=f"{SESSION_COOKIE}={make_session_cookie(u)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200"
+                return self.respond({"ok":True,"user_id":u["user_id"],"role":u["role"],"name":u["name"] or u["user_id"]},200,extra={"Set-Cookie":ck})
             if path=="/api/ingest":
                 if not isinstance(d,dict):raise ValueError("Invalid message")
                 # v1 firmware posted a bare set and expected {"stored":...}; keep that contract.
                 if d.get("type")=="set" and d.get("valid") is not True:raise ValueError("Invalid set")
                 r=ingest.process(d,INGEST_SOURCE,"wifi")
                 return self.respond({"stored":r["stored"],"commands":r["commands"],"note":r["note"]})
-            if path=="/api/predict":return self.respond(predict(d))
-            if path=="/api/recommend":return self.respond(recommend(d))
+            if path=="/api/predict":
+                if ath is not None and d.get("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                return self.respond(predict(d))
+            if path=="/api/recommend":
+                if ath is not None and d.get("user")!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                return self.respond(recommend(d))
+            if ath is not None and path in ("/api/users","/api/label","/api/train","/api/motion/train"):
+                return self.respond({"error":"Bu işlem yalnızca antrenör içindir"},403)
             if path=="/api/users":
-                return self.respond({"user":db.register_card(d["rfid_uid"],d["user_id"],d.get("name") or None)})
+                return self.respond({"user":db.register_card(d["rfid_uid"],d["user_id"],d.get("name") or None,password=d.get("password") or None)})
             if path=="/api/label":
                 db.label_set(d["set_id"],d["label"]);return self.respond({"ok":True})
             if path=="/api/train":
@@ -253,9 +353,11 @@ def main():
     p=argparse.ArgumentParser();p.add_argument("--demo",action="store_true");p.add_argument("--port",type=int,default=8000)
     p.add_argument("--lan",action="store_true",help="listen on the local network (needs CLIMBTRACK_TOKEN)")
     p.add_argument("--ingest-source",choices=["bench","sensor"],default="bench",help="source label for Wi-Fi records")
-    a=p.parse_args();db.init();INGEST_SOURCE=a.ingest_source
+    a=p.parse_args();db.init();db.ensure_default_coach();INGEST_SOURCE=a.ingest_source
     if a.demo:
         print("Synthetic rows imported:",db.import_demo(),flush=True)
+        for u in db.source_users("synthetic"):db.ensure_athlete_password(u["user_id"],"1234")
+        for uid in ("U01","U02"):db.ensure_athlete_password(uid,"1234")
         print("Training explicitly marked DEMO models...",flush=True);r=train("demo")
         print(json.dumps({k:v.get("status") for k,v in r["models"].items()}),flush=True)
     if a.lan and len(TOKEN)<12:p.error("Set CLIMBTRACK_TOKEN (at least 12 characters) before using --lan")

@@ -1,7 +1,7 @@
 """Local SQLite store for the class prototype. Synthetic and bench records remain identifiable.
 Two-station version: every set, live state row and sensor sample carries station_id, so the records of the two
 stations never mix. Live measurements (live_state, samples) and completed sets (sets) are separate tables."""
-import sqlite3,csv,datetime,math,re,json
+import sqlite3,csv,datetime,hashlib,hmac,math,re,json,secrets
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 import os
@@ -106,7 +106,7 @@ def init():
         _migrate(c)
         c.executescript(SCHEMA)
         # Older databases from v0.1 lack these columns; add them without losing records.
-        _add_missing_columns(c,"users",[("name","TEXT"),("rfid_uid","TEXT")])
+        _add_missing_columns(c,"users",[("name","TEXT"),("rfid_uid","TEXT"),("role","TEXT NOT NULL DEFAULT 'athlete'"),("password_hash","TEXT")])
         _add_missing_columns(c,"sets",[("rest_measured","INTEGER"),("station_id","INTEGER"),("metrics","TEXT")])
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_rfid_uid ON users(rfid_uid) WHERE rfid_uid IS NOT NULL")
         c.execute("PRAGMA foreign_keys=ON")
@@ -305,6 +305,53 @@ def station_sets(source,station_id=None,limit=40):
     if station_id is not None:sql+=" AND s.station_id=?";p.append(station_id)
     sql+=" ORDER BY s.recorded_at DESC,s.id DESC LIMIT ?";p.append(limit)
     with connect() as c:return [dict(r) for r in c.execute(sql,p)]
+# ---- Password hashing & accounts (coach / athlete) ----
+ROLES=("coach","athlete")
+def hash_password(password):
+    if not isinstance(password,str) or len(password)<1:raise ValueError("Invalid password")
+    salt=secrets.token_bytes(16)
+    dk=hashlib.pbkdf2_hmac("sha256",password.encode("utf-8"),salt,120000)
+    return f"pbkdf2${salt.hex()}${dk.hex()}"
+def verify_password(password,stored):
+    if not isinstance(password,str) or not isinstance(stored,str):return False
+    parts=stored.split("$")
+    if len(parts)!=3 or parts[0]!="pbkdf2":return False
+    try:salt=bytes.fromhex(parts[1]);want=bytes.fromhex(parts[2])
+    except ValueError:return False
+    got=hashlib.pbkdf2_hmac("sha256",password.encode("utf-8"),salt,120000)
+    return hmac.compare_digest(got,want)
+def set_account(user_id,password=None,role=None,name=None):
+    user_id=check_user_id(user_id)
+    if role is not None and role not in ROLES:raise ValueError("Invalid role")
+    if name is not None:
+        name=str(name).strip()
+        if not 0<len(name)<=40 or any(ord(ch)<32 for ch in name):raise ValueError("Invalid name")
+    with connect() as c:
+        c.execute("INSERT OR IGNORE INTO users(user_id,role) VALUES(?,?)",(user_id,role or "athlete"))
+        if role is not None:c.execute("UPDATE users SET role=? WHERE user_id=?",(role,user_id))
+        if name is not None:c.execute("UPDATE users SET name=? WHERE user_id=?",(name,user_id))
+        if password is not None:c.execute("UPDATE users SET password_hash=? WHERE user_id=?",(hash_password(password),user_id))
+        r=c.execute("SELECT user_id,name,role,rfid_uid FROM users WHERE user_id=?",(user_id,)).fetchone()
+        return dict(r) if r else None
+def authenticate(user_id,password):
+    if not isinstance(user_id,str) or not isinstance(password,str) or not user_id.strip() or not password:return None
+    with connect() as c:
+        r=c.execute("SELECT user_id,name,role,rfid_uid,password_hash FROM users WHERE LOWER(user_id)=LOWER(?)",(user_id.strip(),)).fetchone()
+    if not r or not r["password_hash"]:return None
+    if not verify_password(password,r["password_hash"]):return None
+    return {"user_id":r["user_id"],"name":r["name"],"role":r["role"] or "athlete","rfid_uid":r["rfid_uid"]}
+def ensure_default_coach():
+    with connect() as c:
+        row=c.execute("SELECT 1 FROM users WHERE role='coach' LIMIT 1").fetchone()
+    if row is None:
+        set_account("coach","coach123","coach","Antrenör")
+def ensure_athlete_password(user_id,default_password="1234"):
+    with connect() as c:
+        r=c.execute("SELECT password_hash FROM users WHERE user_id=?",(user_id,)).fetchone()
+        if r and r["password_hash"] is None:
+            c.execute("UPDATE users SET password_hash=? WHERE user_id=?",(hash_password(default_password),user_id))
+            return True
+    return False
 # ---- RFID card <-> user mapping ----
 def normalize_uid(uid):
     """RC522 UIDs are 4, 7 or 10 bytes. Store as uppercase hex without separators."""
@@ -315,7 +362,7 @@ def check_user_id(user_id):
     user_id=str(user_id)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",user_id):raise ValueError("Invalid user ID")
     return user_id
-def register_card(uid,user_id,name=None):
+def register_card(uid,user_id,name=None,password=None):
     """Create/update a user and assign a card. A card belongs to one user; reassigning moves it."""
     uid=normalize_uid(uid);user_id=check_user_id(user_id)
     if name is not None:
@@ -323,7 +370,9 @@ def register_card(uid,user_id,name=None):
         if not 0<len(name)<=40 or any(ord(ch)<32 for ch in name):raise ValueError("Invalid name")
     with connect() as c:
         c.execute("UPDATE users SET rfid_uid=NULL WHERE rfid_uid=? AND user_id<>?",(uid,user_id))
-        c.execute("INSERT INTO users(user_id,name,rfid_uid) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET rfid_uid=excluded.rfid_uid,name=COALESCE(excluded.name,users.name)",(user_id,name,uid))
+        c.execute("INSERT INTO users(user_id,name,rfid_uid,role) VALUES(?,?,?,'athlete') ON CONFLICT(user_id) DO UPDATE SET rfid_uid=excluded.rfid_uid,name=COALESCE(excluded.name,users.name)",(user_id,name,uid))
+        if password:
+            c.execute("UPDATE users SET password_hash=?,role='athlete' WHERE user_id=?",(hash_password(str(password)),user_id))
     return user_by_uid(uid)
 def unregister_card(uid):
     with connect() as c:return c.execute("UPDATE users SET rfid_uid=NULL WHERE rfid_uid=?",(normalize_uid(uid),)).rowcount==1
@@ -333,7 +382,7 @@ def user_by_uid(uid):
         return dict(r) if r else None
 def users():
     with connect() as c:
-        return [dict(r) for r in c.execute("SELECT u.user_id,u.name,u.rfid_uid,count(s.id) AS sets FROM users u LEFT JOIN sets s ON s.user_id=u.user_id AND s.source<>'synthetic' GROUP BY u.user_id HAVING u.rfid_uid IS NOT NULL OR u.name IS NOT NULL OR sets>0 ORDER BY u.user_id")]
+        return [dict(r) for r in c.execute("SELECT u.user_id,u.name,u.rfid_uid,count(s.id) AS sets FROM users u LEFT JOIN sets s ON s.user_id=u.user_id AND s.source<>'synthetic' WHERE COALESCE(u.role,'athlete')<>'coach' GROUP BY u.user_id HAVING u.rfid_uid IS NOT NULL OR u.name IS NOT NULL OR sets>0 ORDER BY u.user_id")]
 def export_csv(path,source):
     with open(path,"w",newline="",encoding="utf-8") as f:
         w=csv.DictWriter(f,fieldnames=COLS);w.writeheader();w.writerows(reversed(rows(source)))
