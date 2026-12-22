@@ -27,6 +27,7 @@ Dört sayfa: **Live Training** (iki istasyonun 3D figürü, tekrar/süre/hedef/d
 | [PIN_TABLOSU.md](PIN_TABLOSU.md) | Güncel pin tablosu (arkadaşın devresi + ikinci sensör), gerilim bölücü, çakışma analizi |
 | [PROTOKOL.md](PROTOKOL.md) | JSON mesajları (`live`, `set`, `rfid` …) ve komutlar |
 | [DEMO_SENARYOSU.md](DEMO_SENARYOSU.md) | Sınıf demosu akışı, söylenecekler, B planları |
+| [BLYNK_KURULUM.md](BLYNK_KURULUM.md) | İsteğe bağlı Blynk Cloud aktarımı (varsayılan kapalı): hesap, şablon, datastream V0–V9, web/mobil panel |
 | [TEST_DURUMU.md](TEST_DURUMU.md) | Neyin test edildiği, **neyin gerçek donanımda test edilmediği** |
 | `eski_v1_belgeler/` | Önceki tek istasyon sürümünün belgeleri (eski pin planı: güncel devrede geçerli değil) |
 

@@ -24,6 +24,7 @@ COOKIE="ct_auth"
 SESSION_COOKIE="ct_session"
 COOKIE_SECRET=secrets.token_hex(16)   # cookie value is derived from the token with a per-run secret
 MODES=("demo","real")
+BLYNK=None                # optional Blynk Cloud bridge (blynk_bridge.py); None = off (default)
 
 def cookie_value():
     return hmac.new(COOKIE_SECRET.encode(),TOKEN.encode(),hashlib.sha256).hexdigest() if TOKEN else ""
@@ -251,6 +252,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path=="/api/users":
                 if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
                 return self.respond({"users":db.users()})
+            if url.path=="/api/blynk":
+                if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
+                return self.respond(BLYNK.status() if BLYNK else {"enabled":False})
             if url.path=="/api/dataset":
                 if ath is not None:return self.respond({"error":"Bu alan yalnızca antrenör içindir"},403)
                 return self.respond(dataset())
@@ -353,6 +357,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument("--demo",action="store_true");p.add_argument("--port",type=int,default=8000)
     p.add_argument("--lan",action="store_true",help="listen on the local network (needs CLIMBTRACK_TOKEN)")
     p.add_argument("--ingest-source",choices=["bench","sensor"],default="bench",help="source label for Wi-Fi records")
+    p.add_argument("--blynk",action="store_true",help="push station state to Blynk Cloud (needs BLYNK_AUTH_TOKEN; off by default)")
     a=p.parse_args();db.init();db.ensure_default_coach();INGEST_SOURCE=a.ingest_source
     if a.demo:
         print("Synthetic rows imported:",db.import_demo(),flush=True)
@@ -365,5 +370,18 @@ def main():
     print(f"Open http://127.0.0.1:{a.port} — SQLite: {db.DB}",flush=True)
     if a.lan:
         for ip in lan_addresses():print(f"Coach devices (same Wi-Fi): http://{ip}:{a.port}/login?token=<CLIMBTRACK_TOKEN>   ESP32: http://{ip}:{a.port}/api/ingest",flush=True)
-    ThreadingHTTPServer((host,a.port),Handler).serve_forever()
+    start_blynk(a.blynk)
+    try:ThreadingHTTPServer((host,a.port),Handler).serve_forever()
+    finally:
+        if BLYNK:BLYNK.stop()
+def start_blynk(requested):
+    """Start the optional Blynk bridge in a background thread. Any problem only disables Blynk, never the server."""
+    global BLYNK
+    import blynk_bridge
+    if not (requested or blynk_bridge.enabled_by_env()):return None
+    try:BLYNK=blynk_bridge.from_env()
+    except ValueError as e:print("Blynk off:",e,flush=True);return None
+    if BLYNK is None:print("Blynk off: BLYNK_AUTH_TOKEN is not set.",flush=True);return None
+    print(f"Blynk bridge on: {BLYNK.base}, every {BLYNK.interval:g} s (V0-V9, no personal data)",flush=True)
+    return BLYNK.start()
 if __name__=="__main__":main()

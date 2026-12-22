@@ -8,3 +8,7 @@ data/*.sqlite*
 firmware/climbtrack/wifi_config.h
 firmware/climbtrack_duo/wifi_config.h
 data/panel_test.sqlite*
+# local secrets (Blynk Device Auth Token, CLIMBTRACK_TOKEN)
+.env
+*.env
+blynk_token.txt

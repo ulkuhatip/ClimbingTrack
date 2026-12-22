@@ -132,6 +132,7 @@ python tests/panel_feed_sim.py  # 2. terminal (aynı CLIMBTRACK_DB)
 | `firmware/sensor_test/` | İki sensör kablolama testi |
 | `firmware/arkadas_orijinal/` | Arkadaşın çalışan tek istasyonlu şınav kodu (değiştirilmedi, referans) |
 | `firmware/climbtrack/` | Eski v1 firmware (eski pin planı; yalnızca testler için tutuldu) |
+| `blynk_bridge.py` | İsteğe bağlı Blynk Cloud aktarımı (`python app.py --blynk`, varsayılan kapalı): `BLYNK_KURULUM.md` |
 | `usb_bridge.py` | USB seri ↔ SQLite köprüsü, RFID kart cevabı |
 | `ingest.py` | USB ve Wi-Fi'nin ortak mesaj işleyicisi |
 | `app.py` | Yerel web sunucusu + API (canlı, geçmiş, karşılaştırma, replay, AI, veri seti, koç analizi, LAN güvenliği) |
