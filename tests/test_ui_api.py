@@ -2,7 +2,7 @@
 - untrained models never produce a result (predict/recommend refused, stale model files removed on retraining)
 - real data shortage is reported per exercise; synthetic and real data stay separate
 - /api/dataset (Model Lab), /api/coach (AI Coach), data-flow rate on /api/live
-- the page has the four pages; demo mode is browser-only (demo.js makes no network request)
+- the page has the coach and athlete sections; no Model Lab, no browser demo, no technical data-source wording
 """
 import json,re,sys,tempfile,threading,urllib.request,urllib.error
 from pathlib import Path
@@ -74,12 +74,16 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # 6) page structure and demo isolation
     html=urllib.request.urlopen(base+"/").read().decode()
-    for pid in ("page-live","page-athletes","page-coach","page-lab","demoToggle","links"):assert f'id="{pid}"' in html,pid
+    # coach: Canlı Antrenman / Sporcular / Antrenman Programları; athlete: Programım / Geçmişim / Gelişimim
+    for pid in ("page-live","page-athletes","page-programs","page-program","page-history","page-progress","links","stationTpl"):assert f'id="{pid}"' in html,pid
     assert "gerçek 3D iskelet takibi değil" in html
-    js=urllib.request.urlopen(base+"/static/demo.js").read().decode()
-    assert not re.search(r"\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|/api/",js),"demo.js must not talk to the server"
-    assert "simulated:true" in js
+    # research tools are no longer in the main UI (the model code and its API stay, see test_app/test_planner)
+    for gone in ("page-lab","page-coach","demoToggle","Model Lab","Sentetik","sentetik","bench","Veri kaynağı"):assert gone not in html,gone
+    for gone in ("/static/demo.js","/static/plans.js"):
+        try:urllib.request.urlopen(base+gone);raise AssertionError(gone+" still served")
+        except urllib.error.HTTPError as e:assert e.code==404
     dash=urllib.request.urlopen(base+"/static/dashboard.js").read().decode()
     assert "TEMP-AUTOTEST" not in dash
+    for gone in ("Sentetik","sentetik","synthetic","Model Lab","demo.js","/api/predict","/api/metrics"):assert gone not in dash,gone
     server.shutdown();server.server_close()
-print("PASS: untrained models give no result, stale models removed, real-data shortage reported, sources separate, dataset/coach API, live data rate, 4 pages, demo browser-only")
+print("PASS: untrained models give no result, stale models removed, real-data shortage reported, sources separate, dataset/coach API, live data rate, coach/athlete pages without Model Lab or browser demo")

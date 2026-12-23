@@ -120,6 +120,10 @@ CREATE TABLE IF NOT EXISTS plan_limits (
   user_id TEXT NOT NULL, exercise TEXT NOT NULL, limits TEXT NOT NULL, updated_at TEXT NOT NULL,
   PRIMARY KEY(user_id,exercise)
 );
+-- Small key/value store (e.g. whether the local demo sample history was already added once).
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 """
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 class _ClosingConnection(sqlite3.Connection):
@@ -156,7 +160,8 @@ def _backup_before_upgrade():
     if not DB.exists() or DB.stat().st_size==0:return None
     with connect() as c:
         tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not tables or "programs" in tables:return None
+        if not tables:return None
+        if "programs" in tables and "meta" in tables:return None   # already on the current schema
         path=DB.with_name(f"{DB.stem}.yedek-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}.sqlite")
         dst=sqlite3.connect(path)
         try:c.backup(dst)
@@ -173,6 +178,12 @@ def init():
         # Older databases from v0.1 lack these columns; add them without losing records.
         _add_missing_columns(c,"users",[("name","TEXT"),("rfid_uid","TEXT"),("role","TEXT NOT NULL DEFAULT 'athlete'"),("password_hash","TEXT")])
         _add_missing_columns(c,"sets",[("rest_measured","INTEGER"),("station_id","INTEGER"),("metrics","TEXT")])
+        # Workout sessions (RFID login -> logout at one station). Older rows keep NULL here.
+        _add_missing_columns(c,"sessions",[("station_id","INTEGER"),("started_at","TEXT"),("ended_at","TEXT"),("source","TEXT")])
+        # flow: 'offer' = earlier athlete-approval flow (OFFER/APPLY), 'coach' = AI proposal -> coach approval -> PROG to the device
+        _add_missing_columns(c,"programs",[("flow","TEXT NOT NULL DEFAULT 'offer'"),("source_session","TEXT"),("summary","TEXT"),
+                                           ("approved_by","TEXT"),("approved_at","TEXT"),("delivered_at","TEXT"),("delivered_station","INTEGER")])
+        _add_missing_columns(c,"live_state",[("prog_id","INTEGER"),("set_no","INTEGER"),("set_total","INTEGER")])
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_rfid_uid ON users(rfid_uid) WHERE rfid_uid IS NOT NULL")
         c.execute("PRAGMA foreign_keys=ON")
 def normalize(d,source):
@@ -228,7 +239,7 @@ def insert(d,source):
     r=normalize(d,source)
     with connect() as c:
         c.execute("INSERT OR IGNORE INTO users(user_id) VALUES (?)",(r["user_id"],))
-        c.execute("INSERT OR IGNORE INTO sessions VALUES(?,?)",(r["user_id"],r["session_id"]))
+        c.execute("INSERT OR IGNORE INTO sessions(user_id,session_id) VALUES(?,?)",(r["user_id"],r["session_id"]))
         cols=COLS+EXTRA
         cur=c.execute(f"INSERT OR IGNORE INTO sets ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})",[r[k] for k in cols])
         return cur.rowcount==1
@@ -245,7 +256,7 @@ def import_demo_plan():
             m={k:float(r[k]) for k in PLAN_METRICS if r[k]!=""}
             x=normalize({**{k:r[k] for k in COLS},"metrics":m or None},"synthetic")
             c.execute("INSERT OR IGNORE INTO users(user_id) VALUES (?)",(x["user_id"],))
-            c.execute("INSERT OR IGNORE INTO sessions VALUES(?,?)",(x["user_id"],x["session_id"]))
+            c.execute("INSERT OR IGNORE INTO sessions(user_id,session_id) VALUES(?,?)",(x["user_id"],x["session_id"]))
             n+=c.execute(f"INSERT OR IGNORE INTO sets ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})",[x[k] for k in cols]).rowcount
     return n
 def rows(source=None,limit=None,extra=False):
@@ -281,7 +292,7 @@ def counts():
 # ---- Live state (one row per station) ----
 LIVE_FIELDS=("user_id","rfid_uid","name","exercise","session_id","set_index","state","armed","reps","half_reps","target",
              "elapsed","rest","rest_plan","hang","hold_longest","in_position","distance","sensor_ok","cal_a","cal_b",
-             "status","channel","source","boot","device_ms","seq")
+             "status","channel","source","boot","device_ms","seq","prog_id","set_no","set_total")
 def live_station(station_id,**f):
     """Upsert the latest live reading of one station. Only the given fields change."""
     if station_id not in STATIONS:raise ValueError("Invalid station_id")
@@ -421,7 +432,11 @@ def set_account(user_id,password=None,role=None,name=None):
 def authenticate(user_id,password):
     if not isinstance(user_id,str) or not isinstance(password,str) or not user_id.strip() or not password:return None
     with connect() as c:
-        r=c.execute("SELECT user_id,name,role,rfid_uid,password_hash FROM users WHERE LOWER(user_id)=LOWER(?)",(user_id.strip(),)).fetchone()
+        key=user_id.strip()
+        # Login with the user ID (U01, coach) or the display name ("User 1", "user1", "Coach"); the ID wins on a clash.
+        r=c.execute("""SELECT user_id,name,role,rfid_uid,password_hash FROM users
+                       WHERE LOWER(user_id)=LOWER(?) OR (name IS NOT NULL AND REPLACE(LOWER(name),' ','')=REPLACE(LOWER(?),' ',''))
+                       ORDER BY LOWER(user_id)=LOWER(?) DESC LIMIT 1""",(key,key,key)).fetchone()
     if not r or not r["password_hash"]:return None
     if not verify_password(password,r["password_hash"]):return None
     return {"user_id":r["user_id"],"name":r["name"],"role":r["role"] or "athlete","rfid_uid":r["rfid_uid"]}
@@ -468,6 +483,42 @@ def user_by_uid(uid):
 def users():
     with connect() as c:
         return [dict(r) for r in c.execute("SELECT u.user_id,u.name,u.rfid_uid,count(s.id) AS sets FROM users u LEFT JOIN sets s ON s.user_id=u.user_id AND s.source<>'synthetic' WHERE COALESCE(u.role,'athlete')<>'coach' GROUP BY u.user_id HAVING u.rfid_uid IS NOT NULL OR u.name IS NOT NULL OR sets>0 ORDER BY u.user_id")]
+# ---- Workout sessions (one RFID login at one station) ----
+DEVICE_SOURCES=("bench","sensor","manual")   # measured on the device / typed by hand; 'synthetic' = sample/demo data
+def start_session(user_id,session_id,station_id,source):
+    user_id=check_user_id(user_id);session_id=check_user_id(session_id)
+    with connect() as c:
+        c.execute("INSERT OR IGNORE INTO users(user_id) VALUES (?)",(user_id,))
+        c.execute("""INSERT INTO sessions(user_id,session_id,station_id,started_at,source) VALUES(?,?,?,?,?)
+                     ON CONFLICT(user_id,session_id) DO UPDATE SET station_id=COALESCE(sessions.station_id,excluded.station_id),
+                     started_at=COALESCE(sessions.started_at,excluded.started_at),source=COALESCE(sessions.source,excluded.source)""",
+                  (user_id,session_id,station_id,now(),source))
+def end_session(user_id,session_id,station_id,source):
+    """Close a session. True only the first time (USB and Wi-Fi may both deliver the logout event)."""
+    start_session(user_id,session_id,station_id,source)
+    with connect() as c:
+        return c.execute("UPDATE sessions SET ended_at=? WHERE user_id=? AND session_id=? AND ended_at IS NULL",(now(),user_id,session_id)).rowcount==1
+def session_sets(user_id,session_id,sources=DEVICE_SOURCES):
+    ss=_sources(sources)
+    with connect() as c:
+        return [dict(r) for r in c.execute("SELECT id,"+",".join(COLS+EXTRA)+" FROM sets WHERE user_id=? AND session_id=? AND source IN ("+
+                                           ",".join("?" for _ in ss)+") ORDER BY recorded_at,id",[user_id,session_id,*ss])]
+def session_info(user_id,session_id):
+    with connect() as c:
+        r=c.execute("SELECT * FROM sessions WHERE user_id=? AND session_id=?",(user_id,session_id)).fetchone()
+        return dict(r) if r else None
+# ---- meta ----
+def meta_get(key):
+    with connect() as c:
+        r=c.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+        return r[0] if r else None
+def meta_set(key,value):
+    with connect() as c:c.execute("INSERT INTO meta VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",(key,str(value),now()))
+def athletes():
+    """Athlete accounts shown on the dashboards: role athlete with an RFID card or a name (sample/demo-only IDs excluded)."""
+    with connect() as c:
+        return [dict(r) for r in c.execute("""SELECT user_id,name,rfid_uid FROM users WHERE COALESCE(role,'athlete')='athlete'
+                   AND (rfid_uid IS NOT NULL OR name IS NOT NULL) ORDER BY user_id""")]
 def export_csv(path,source):
     with open(path,"w",newline="",encoding="utf-8") as f:
         w=csv.DictWriter(f,fieldnames=COLS);w.writeheader();w.writerows(reversed(rows(source)))

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClimbTrack · Antrenör paneli</title>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClimbTrack · Antrenman paneli</title>
 <meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="/static/dashboard.css">
 <script type="module" src="/static/dashboard.js"></script>
@@ -7,204 +7,100 @@
 </head><body>
 <div id="loginScreen" class="login-wrap" hidden>
   <form id="loginForm" class="login-card">
-    <div class="brand login-brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20 9.5 8l4 6 2.5-4L21 20z"/></svg></span><div><b>ClimbTrack</b><small>Motion Analysis · Giriş</small></div></div>
-    <p class="sub">Rolünüze göre antrenör paneli veya kişisel sporcu ekranı açılır.</p>
+    <div class="brand login-brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20 9.5 8l4 6 2.5-4L21 20z"/></svg></span><div><b>ClimbTrack</b><small>Sporcu takibi · Giriş</small></div></div>
+    <p class="sub">Antrenör hesabı antrenör panelini, sporcu hesabı kişisel ekranı açar.</p>
     <div id="loginErr" class="banner bad" hidden></div>
-    <label>Kullanıcı adı / Sporcu ID<input id="loginUser" autocomplete="username" placeholder="coach veya U01" required></label>
-    <label>Şifre<input id="loginPass" type="password" autocomplete="current-password" placeholder="••••" required></label>
+    <label>Kullanıcı adı<input id="loginUser" autocomplete="username" placeholder="User 1, User 2 veya Coach" required></label>
+    <label>Parola<input id="loginPass" type="password" autocomplete="current-password" placeholder="•••" required></label>
     <button id="loginBtn" type="submit" class="btn wide">Giriş yap</button>
-    <p class="login-hint">Antrenör: <code>coach</code> / <code>coach123</code> · Sporcu: <code>U01</code> / <code>1234</code> (demo: <code>D00</code>, <code>P00</code> / <code>1234</code>)</p>
+    <p class="login-hint">Hesaplar: <code>User 1</code> · <code>User 2</code> · <code>Coach</code>, parola <code>123</code> (yalnızca bu bilgisayardaki yerel demo)</p>
   </form>
 </div>
 <div class="app" hidden>
 <aside class="side">
-  <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20 9.5 8l4 6 2.5-4L21 20z"/></svg></span><div><b>ClimbTrack</b><small>Motion Analysis</small></div></div>
+  <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20 9.5 8l4 6 2.5-4L21 20z"/></svg></span><div><b>ClimbTrack</b><small id="roleLbl">Antrenman paneli</small></div></div>
   <nav>
-    <a href="#live" data-page="live"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Live Training</span></a>
-    <a href="#athletes" data-page="athletes"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.8 3.3-6 6.5-6s5.9 2.2 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.3 2.7 3.6 6"/></svg><span>Athletes</span></a>
-    <a href="#coach" data-page="coach"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></svg><span>AI Coach</span></a>
-    <a href="#plans" data-page="plans"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg><span>Training Plans</span></a>
-    <a href="#lab" data-page="lab" class="coachOnly"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.3 1.3 0 0 0 1.1 2h12.8a1.3 1.3 0 0 0 1.1-2L14 9V3M7 15h10"/></svg><span>Model Lab</span></a>
+    <a href="#live" data-page="live" class="coachOnly"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Canlı Antrenman</span></a>
+    <a href="#athletes" data-page="athletes" class="coachOnly"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.8 3.3-6 6.5-6s5.9 2.2 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .7 3.3 2.7 3.6 6"/></svg><span>Sporcular</span></a>
+    <a href="#programs" data-page="programs" class="coachOnly"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg><span>Antrenman Programları</span></a>
+    <a href="#program" data-page="program" class="athleteOnly"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg><span>Programım</span></a>
+    <a href="#history" data-page="history" class="athleteOnly"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span>Antrenman Geçmişim</span></a>
+    <a href="#progress" data-page="progress" class="athleteOnly"><svg viewBox="0 0 24 24"><path d="M4 19h16M6 15l4-4 3 3 5-6"/></svg><span>Gelişimim</span></a>
   </nav>
-  <div class="sidefoot"><span id="authUser" class="chip ok">—</span><span id="viewMode" class="chip">yerel</span><span id="clock"></span><button id="logoutBtn" class="btn ghost logout-btn" type="button">Çıkış</button></div>
+  <div class="sidefoot"><span id="authUser" class="chip ok">—</span><span id="clock"></span><button id="logoutBtn" class="btn ghost logout-btn" type="button">Çıkış</button></div>
 </aside>
 
 <main>
-<!-- ================= LIVE TRAINING ================= -->
-<section class="page" id="page-live">
+<!-- ================= COACH · CANLI ANTRENMAN ================= -->
+<section class="page" id="page-live" hidden>
   <header class="phead">
-    <div><h1>Live Training</h1><p class="sub">İki istasyon · canlı hareket, tekrar, süre ve dinlenme</p></div>
-    <div class="demoCtl coachOnly">
-      <button id="demoToggle" class="btn ghost"><span class="dot"></span><span>Demo modunu başlat</span></button>
-    </div>
+    <div><h1>Canlı Antrenman</h1><p class="sub">İki istasyon · RFID ile giriş yapan sporcular aynı anda takip edilir</p></div>
   </header>
-
-  <div id="vsBanner" class="vsbanner coachOnly" hidden><strong>Yarışma Modu · İstasyon 1 vs İstasyon 2</strong><span id="vsText">İki sporcu aynı anda çalışıyor</span></div>
-  <div id="athLiveNote" class="banner" hidden>Canlı takip için cihazda RFID kartınızı okutun.</div>
 
   <div class="links" id="links">
     <div class="link" data-st="1"><i class="led"></i><div><b>İstasyon 1</b><small class="ltext">—</small></div><div class="lmeta"><span class="lrate">—</span><small>ölçüm/sn</small></div></div>
     <div class="link" data-st="2"><i class="led"></i><div><b>İstasyon 2</b><small class="ltext">—</small></div><div class="lmeta"><span class="lrate">—</span><small>ölçüm/sn</small></div></div>
   </div>
 
-  <div class="demobar" id="demoBar" hidden>
-    <span class="tag sim">SİMÜLASYON</span>
-    <span class="dtext">İki sanal sporcu. Sensör ölçümü değildir, veri tabanına yazılmaz.</span>
-    <label>Sanal Sporcu A<select id="demoExA"></select></label>
-    <label>Sanal Sporcu B<select id="demoExB"></select></label>
-    <button id="demoPause" class="btn">Duraklat</button>
-    <button id="demoStop" class="btn ghost">Demoyu kapat</button>
-  </div>
-
   <div class="stations" id="stations">
     <template id="stationTpl">
       <article class="station">
         <div class="shead">
-          <div><span class="sname">İstasyon</span><h2 class="user">Kart bekleniyor</h2></div>
-          <div class="chips"><span class="ex chip">—</span><span class="state chip">—</span></div>
+          <div><span class="sname">İstasyon</span><h2 class="user">Pasif</h2></div>
+          <div class="chips"><span class="ex chip">—</span><span class="setno chip">—</span><span class="state chip">—</span><button type="button" class="focusBtn btn ghost sm">İncele</button></div>
         </div>
-        <div class="view"><canvas class="fig" aria-label="3D hareket görselleştirmesi"></canvas><div class="overlay"></div>
-          <div class="simtag tag sim" hidden>SİMÜLASYON</div><div class="phase"></div><div class="camhint">Sürükle: kamera · çift tık: sıfırla</div></div>
+        <div class="view"><canvas class="fig" aria-label="Mesafeye dayalı temsili 3D hareket görselleştirmesi"></canvas><div class="overlay"></div>
+          <div class="phase"></div><div class="camhint">Sürükle: kamera · çift tık: sıfırla</div></div>
         <div class="kpis">
           <div class="kpi big"><span class="countLbl">Tekrar</span><strong class="count">—</strong><small class="countSub"></small></div>
           <div class="kpi"><span>Süre · sn</span><strong class="elapsed">—</strong></div>
           <div class="kpi"><span class="targetLbl">Hedef</span><strong class="target">—</strong><i class="bar"><b></b></i></div>
           <div class="kpi" title="Dinlenme (ölçülen / plan)"><span>Dinlenme · sn</span><strong class="rest">—</strong><i class="bar rbar"><b></b></i></div>
         </div>
-        <div class="sparkwrap"><canvas class="spark" height="70"></canvas><span class="dist">—</span></div>
-        <div class="lastSet"></div>
+        <div class="detail">
+          <div class="sparkwrap"><canvas class="spark" height="70"></canvas><span class="dist">—</span></div>
+          <h4>Bu antrenmanda kaydedilen setler</h4>
+          <div class="sessSets"></div>
+        </div>
       </article>
     </template>
   </div>
+  <p class="figNote">3D figür, ultrasonik sensörün ölçtüğü mesafeye dayalı temsili bir görselleştirmedir, gerçek 3D iskelet takibi değildir. Kart okutulmamış veya ölçüm geçersizken figür hareket etmez.</p>
 </section>
 
-<!-- ================= ATHLETES ================= -->
+<!-- ================= COACH · SPORCULAR ================= -->
 <section class="page" id="page-athletes" hidden>
-  <header class="phead">
-    <div><h1>Athletes</h1><p class="sub">Profiller, antrenman geçmişi, gelişim, karşılaştırma ve replay</p></div>
-    <label class="inline">Veri kaynağı<select id="hSource"><option value="synthetic">Sentetik demo verisi</option><option value="real">Gerçek (sensör + manuel)</option><option value="bench">Masaüstü sensör testi</option></select></label>
-  </header>
-  <div class="srcnote" id="histBadge"></div>
-  <div class="profiles coachOnly" id="profiles"></div>
-
-  <div class="grid2">
-    <div class="card"><h3>Profil</h3><div id="userCard" class="ucard">Sporcu seçilmedi.</div></div>
-    <div class="card"><div class="chead"><h3>Gelişim grafiği</h3><label class="inline">Egzersiz<select id="hExercise"></select></label></div>
-      <select id="hUser" hidden></select>
-      <div class="chartbox"><div class="legend"><span><i></i>Gerçekleşen</span><span><i class="t"></i>Hedef</span><span><i class="f"></i>Hedef tamamlanmadı</span></div>
-      <svg id="chart" viewBox="0 0 720 260" role="img" aria-label="Set bazında hedef ve gerçekleşen performans"></svg><div id="tip"></div></div></div>
-  </div>
-
-  <div class="card coachOnly" id="cmpCard"><div class="chead"><h3>Sporcu karşılaştırması</h3><span class="tag" id="cmpBadge">SENTETİK</span></div>
-    <div class="row"><label>Veri kaynağı<select id="cSource"><option value="synthetic">Sentetik demo verisi</option><option value="bench">Masaüstü sensör testi</option><option value="real">Gerçek (sensör + manuel)</option></select></label>
-    <label>Egzersiz<select id="cExercise"></select></label><label>Sporcu A<select id="cA"></select></label><label>Sporcu B<select id="cB"></select></label></div>
-    <div class="grid2 wide"><div class="ucard" id="cmpTable"></div><div class="chartbox"><svg id="cmpChart" viewBox="0 0 720 260" role="img" aria-label="Sporcu karşılaştırma grafiği"></svg></div></div>
-  </div>
-
-  <div class="card"><div class="chead"><h3>Antrenman replay</h3><span class="muted">Kayıtlı sensör örnekleri yeniden oynatılır</span></div>
-    <div class="row"><label>Kaynak<select id="rSource"><option value="bench">Masaüstü sensör testi</option><option value="sensor">Doğrulanmış gerçek sensör</option></select></label>
-    <label class="grow">Kayıtlı set<select id="rSet"></select></label>
-    <button id="rPlay" class="btn">▶ Oynat</button><label>Hız<select id="rSpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label></div>
-    <div class="replay"><div class="view"><canvas id="rFig" class="fig"></canvas><div class="phase" id="rPhase"></div></div>
-    <div><div class="chartbox"><svg id="rChart" viewBox="0 0 720 240" role="img" aria-label="Mesafe-zaman grafiği"></svg></div>
-    <input type="range" id="rSeek" min="0" max="1000" value="0" aria-label="Replay konumu">
-    <p id="rInfo" class="muted"></p>
-    <div class="row localOnly coachOnly"><label>Hareket örüntüsü etiketi<select id="rLabel"><option value="">— seç —</option><option value="duzgun">düzgün (kontrollü, tam aralık)</option><option value="yarim">yarım hareket</option><option value="hizli">hızlı / aceleci</option><option value="duzensiz">düzensiz</option><option value="kopmali">pozisyondan kopmalı</option></select></label><button id="rSaveLabel" class="btn ghost">Etiketi kaydet</button><span id="rLabelMsg" class="muted"></span></div>
-    </div></div>
-  </div>
-
-  <div class="card"><div class="chead"><h3>Antrenman kayıtları</h3><span id="counts" class="muted"></span></div>
-    <div class="row"><label>Veri kaynağı<select id="source"><option value="bench">Masaüstü sensör testi</option><option value="sensor">Doğrulanmış gerçek sensör</option><option value="manual">Gerçek manuel kayıt</option><option value="synthetic">Sentetik demo verisi</option></select></label>
-    <label>İstasyon<select id="stFilter"><option value="">Hepsi</option><option value="1">İstasyon 1</option><option value="2">İstasyon 2</option></select></label></div>
-    <div class="tablewrap"><table><thead><tr><th>Zaman</th><th>İst.</th><th>Sporcu</th><th>Seans</th><th>Set</th><th>Egzersiz</th><th>Hedef</th><th>Ölçülen</th><th>Yarım</th><th>Tekrar süresi</th><th>Tempo</th><th>Hareket aralığı</th><th>Tutarlılık</th><th>Dinlenme</th><th>Kaynak</th></tr></thead><tbody id="records"></tbody></table></div>
-  </div>
-
-  <div class="card localOnly coachOnly" id="rfidCard"><div class="chead"><h3>RFID kartları</h3><span id="lastCard" class="muted">Son okunan kart: —</span></div>
-    <div class="row"><label>Kart UID<input id="cardUid" placeholder="62685B51" size="12"></label><label>Sporcu kodu<input id="cardUser" placeholder="U01" size="8"></label><label>İsim (isteğe bağlı)<input id="cardName" size="16"></label><label>Şifre (isteğe bağlı)<input id="cardPass" type="password" placeholder="1234" size="10"></label><button id="saveCard" class="btn">Kartı kaydet</button></div><p id="cardMsg" class="muted"></p>
-    <div class="tablewrap short"><table><thead><tr><th>Sporcu</th><th>İsim</th><th>Kart UID</th><th>Gerçek/masaüstü set</th></tr></thead><tbody id="users"></tbody></table></div>
-  </div>
+  <header class="phead"><div><h1>Sporcular</h1><p class="sub">Antrenman geçmişi ve gelişim özeti</p></div></header>
+  <div class="profiles" id="athleteCards"></div>
+  <div id="athleteView"></div>
 </section>
 
-<!-- ================= AI COACH ================= -->
-<section class="page" id="page-coach" hidden>
-  <header class="phead">
-    <div><h1>AI Coach</h1><p class="sub">Kişisel analiz, sonraki set tahmini ve sınırlar içinde hedef önerisi</p></div>
-    <div class="row tight"><label>Model<select id="mode"><option value="demo">Sentetik demo modeli</option><option value="real">Gerçek veri modeli</option></select></label>
-      <label class="coachOnly">Sporcu<select id="user"></select></label><label>Egzersiz<select id="exercise"></select></label></div>
-  </header>
-  <div class="banner" id="modeWarning"></div>
-
-  <div class="grid3">
-    <div class="card"><h3>Performans analizi</h3><div id="analysis" class="ucard">—</div><svg id="miniChart" viewBox="0 0 360 120" role="img" aria-label="Son setler"></svg></div>
-    <div class="card"><h3>Sonraki set başarı tahmini</h3>
-      <div class="row"><label>Hedef<input id="target" type="number" value="15" min="1" step="1" class="n"></label><label>Dinlenme (sn)<input id="rest" type="number" value="90" min="0" class="n"></label><label>Set sırası<input id="idx" type="number" min="1" value="2" class="n"></label></div>
-      <button id="predict" class="btn wide">Tahmin et</button>
-      <div class="gauge" id="gauge"><svg viewBox="0 0 200 110"><path d="M15 100a85 85 0 0 1 170 0" class="gtrack"/><path id="garc" d="M15 100a85 85 0 0 1 170 0" class="garc" pathLength="100" stroke-dasharray="0 100"/></svg><strong id="gval">—</strong><small id="result">Tahmin için butona basın</small></div>
-    </div>
-    <div class="card"><h3>Hedef önerisi</h3>
-      <div class="row"><label>En düşük<input id="lMin" type="number" value="8" min="1" class="n"></label><label>En yüksek<input id="lMax" type="number" value="25" min="1" class="n"></label><label>En fazla değişim %<input id="lStep" type="number" value="15" min="1" max="100" class="n"></label><label>Min. skor<input id="lScore" type="number" value="0.6" min="0.3" max="0.95" step="0.05" class="n"></label></div>
-      <label class="chk localOnly"><input type="checkbox" id="lSave"> Sınırları bu sporcu için kaydet</label>
-      <button id="recommend" class="btn wide">Hedef öner</button>
-      <div id="recCard" class="ucard reco">Sınırları girip "Hedef öner"e basın.</div>
-    </div>
-  </div>
-
-  <div class="grid2 wide">
-    <div class="card"><h3>Bu sonuç neye dayanıyor?</h3><div id="explain" class="explain"><p class="muted">Bir tahmin veya öneri yapınca, modelin kullandığı veriler ve ağırlıkları burada açıklanır.</p></div></div>
-    <div class="card"><h3>Aday hedeflerin skorları</h3><div class="chartbox"><svg id="recChart" viewBox="0 0 720 220" role="img" aria-label="Aday hedeflerin model skorları"></svg></div></div>
-  </div>
+<!-- ================= COACH · ANTRENMAN PROGRAMLARI ================= -->
+<section class="page" id="page-programs" hidden>
+  <header class="phead"><div><h1>Antrenman Programları</h1><p class="sub">AI önerisini inceleyin, gerekirse düzenleyin, onaylayıp cihaza gönderin</p></div></header>
+  <div class="tabs" id="progTabs"></div>
+  <div id="programView"></div>
 </section>
 
-<!-- ================= TRAINING PLANS ================= -->
-<section class="page" id="page-plans" hidden>
-  <header class="phead"><div><h1>Training Plans</h1><p class="sub">AI destekli programlar. Hedefler yalnızca sporcunun onayıyla geçerli olur</p></div></header>
-  <div id="plOffers"></div>
-  <div class="card"><div class="chead"><h3>Tahmini kapasite · sonraki set</h3><span id="plCapNote" class="muted"></span></div><div id="plCapGrid" class="sources"></div></div>
-  <div class="card"><div class="chead"><h3>Yeni program</h3><span class="muted">Hedefler girilen sınırların dışına çıkmaz</span></div>
-    <div class="row"><label>Geçmiş verisi<select id="plMode"><option value="bench">Masaüstü sensör testi</option><option value="real">Gerçek (sensör + manuel)</option><option value="demo">Sentetik demo</option></select></label>
-      <label class="coachOnly">Sporcu<select id="plUser"></select></label><label>İstasyon<select id="plStation"><option value="1">İstasyon 1</option><option value="2">İstasyon 2</option></select></label></div>
-    <div class="tablewrap" id="plLimits"></div>
-    <p><button id="plCreate" class="btn">Program oluştur ve onaya gönder</button> <span id="plMsg" class="muted" role="status"></span></p>
-    <p class="muted">Tahminler kesin performans veya güvenli antrenman reçetesi değildir.</p>
-  </div>
-  <div id="plList"></div>
+<!-- ================= ATHLETE · PROGRAMIM ================= -->
+<section class="page" id="page-program" hidden>
+  <header class="phead"><div><h1>Programım</h1><p class="sub">Antrenörünüzün onaylayıp gönderdiği program</p></div></header>
+  <div id="myLive"></div>
+  <div id="myProgram"></div>
 </section>
 
-<!-- ================= MODEL LAB ================= -->
-<section class="page" id="page-lab" hidden>
-  <header class="phead">
-    <div><h1>Model Lab</h1><p class="sub">Veri setleri, Random Forest ayarları ve değerlendirme</p></div>
-    <div class="row tight"><label>Model<select id="labMode"><option value="demo">Sentetik demo modeli</option><option value="real">Gerçek veri modeli</option></select></label><button id="train" class="btn localOnly">Modeli eğit</button></div>
-  </header>
-  <div class="banner" id="metrics"></div>
-  <div class="sources" id="sources"></div>
-  <div class="grid2 wide">
-    <div class="card"><h3>Gerçek veri yeterliliği</h3><div id="readiness"></div></div>
-    <div class="card"><h3>Random Forest parametreleri</h3><div id="params" class="ucard">—</div></div>
-  </div>
-  <div class="mgrid" id="metricGrid"></div>
+<!-- ================= ATHLETE · ANTRENMAN GEÇMİŞİM ================= -->
+<section class="page" id="page-history" hidden>
+  <header class="phead"><div><h1>Antrenman Geçmişim</h1><p class="sub">Antrenmanlarınız, setleriniz ve sonuçlarınız</p></div></header>
+  <div id="myHistory"></div>
+</section>
 
-  <div class="card"><div class="chead"><h3>Kapasite tahmini: Random Forest Regressor</h3><button id="capTrain" class="btn ghost localOnly">Kapasite modelini eğit</button></div>
-    <p class="muted" id="capNote"></p><div class="mgrid" id="capGrid"></div>
-  </div>
-
-  <div class="card"><div class="chead"><h3>2. model: hareket örüntüsü sınıflandırma</h3>
-    <div class="row tight"><label>Kaynak<select id="mSource"><option value="bench">Masaüstü (bench)</option><option value="sensor">Gerçek sensör</option></select></label><button id="mTrain" class="btn ghost localOnly">Etiketli setlerle eğit</button></div></div>
-    <p class="muted">Yalnızca replay'de elle etiketlenen bench/sensor setleri kullanılır; sentetik veri kullanılmaz.</p>
-    <div class="ucard" id="mCard">—</div>
-  </div>
-
-  <details class="card notes"><summary>Ölçüm ve model sınırları</summary>
-    <ul>
-      <li>Panel, sensör verisine dayalı bir hareket görselleştirmesidir, gerçek 3D iskelet takibi değildir. 3D figür, egzersize göre seçilen pozun ölçülen mesafeden hesaplanan tek bir orana göre çizimidir.</li>
-      <li>Tek ultrasonik sensör yalnızca en yakın yüzeye mesafeyi ölçer: eklem açısını, vücut formunu veya hangboard yükünü ölçemez.</li>
-      <li>Masada el/karton ile yapılan hareket <b>bench</b> olarak kaydedilir; AI başarı modeli bench verisiyle eğitilmez.</li>
-      <li>Demo modu tarayıcıda üretilen simülasyondur; sunucuya gönderilmez ve kayıtlara karışmaz.</li>
-      <li>Model skoru kalibre edilmiş olasılık veya antrenman reçetesi değildir. Hedef önerisi yalnızca girilen sınırlar içindedir.</li>
-      <li>Eğitim ve test sporcuları farklıdır (kullanıcıya göre ayrım). Baseline: eğitim setindeki başarı oranını her sete veren DummyClassifier. Eşik 0.5.</li>
-    </ul>
-  </details>
+<!-- ================= ATHLETE · GELİŞİMİM ================= -->
+<section class="page" id="page-progress" hidden>
+  <header class="phead"><div><h1>Gelişimim</h1><p class="sub">Her hareket için antrenmandan antrenmana sonuçlarınız</p></div></header>
+  <div id="myProgress"></div>
 </section>
 </main>
 </div>
+<div id="tip"></div>
 </body></html>

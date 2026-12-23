@@ -1,13 +1,15 @@
 #pragma once
-// Ortak OLED (Adafruit_SSD1306) + joystick arayuzu.
-// Bloklamaz: ekran 200 ms'de bir cizilir; menude gezinmek hicbir istasyonun olcumunu durdurmaz.
+// Sade OLED (SSD1306 128x64, Adafruit) + joystick arayuzu.
+// Her istasyonun KENDI ekran durumu vardir. SAG/SOL ile kullanici degistirmek diger istasyonun olcumunu,
+// setini veya dinlenme saatini durdurmaz. Ekran 200 ms'de bir cizilir; hicbir sey bloklamaz.
 //
-// EKRAN AKISI:
-//   0 kullanici  -> SCR_WELCOME     (ClimbTrack / Scan RFID card...)
-//   1 kullanici  -> SCR_SINGLE_MENU -> SCR_SINGLE_WORK -> SCR_WORK_POPUP (Finish / Cancel / Continue)
-//                                   -> SCR_SINGLE_LAST
-//   2 kullanici  -> SCR_COMP_MENU   -> SCR_COMP_WORK   -> SCR_WORK_POPUP (Finish / Cancel / Continue)
-//                                   -> SCR_COMP_RESULT (Winner / Tie)
+// AKIS (secili kullanici icin):
+//   KART OKUTUN --RFID--> ANA MENU:  HEDEF / CIKIS
+//   HEDEF -> egzersiz listesi (antrenorun programi):  SINAV / SQUAT / PLANK / HANGBOARD / GERI
+//   egzersiz -> "SW: SET 1 BASLAT" -> sayim -> "SW: SETI BITIR" (sonuc kaydedilir) -> dinlenme -> "SW: SET 2 BASLAT" ...
+//   tum setler bitince "TAMAMLANDI" -> SW: listeye don, baska egzersiz secilir
+//   Ayni kart tekrar okutulursa cikis; set suruyorsa once onay sorulur (KAYDET VE CIK / KAYDETMEDEN CIK / VAZGEC).
+// Hedefe ulasmak seti BITIRMEZ: sporcu fazladan tekrar yapabilir, seti SW ile kendisi bitirir.
 #include <Arduino.h>
 #include <ctype.h>
 #include "config.h"
@@ -24,54 +26,26 @@ static Adafruit_SSD1306 display(128, 64, &Wire, -1);
 extern Station st[2];
 extern Buzzer bz;
 extern const uint8_t NST;
-bool assignUser(uint8_t idx,const char* user,const char* name,const char* uid,bool fromCard);
 void startStation(uint8_t idx,uint32_t now);
 void stopStation(uint8_t idx,uint32_t now);
 void cancelStation(uint8_t idx,uint32_t now);
-void startRace(uint32_t now);
-void finishRace(uint32_t now);
-void cancelRace(uint32_t now);
+void logoutStation(uint8_t idx,uint32_t now);
 
-enum UiScreen : uint8_t {
-  SCR_WELCOME,
-  SCR_SINGLE_MENU,
-  SCR_SINGLE_WORK,
-  SCR_SINGLE_LAST,
-  SCR_COMP_MENU,
-  SCR_COMP_WORK,
-  SCR_COMP_RESULT,
-  SCR_WORK_POPUP
-};
-enum SingleMenuRow : uint8_t { SM_EX, SM_TARGET, SM_START, SM_LAST, SM_LOGOUT, SM_REST, SM_CAL_A, SM_CAL_B, SM_COUNT };
-enum CompMenuRow : uint8_t { CM_EX, CM_TARGET, CM_START, CM_OUT1, CM_OUT2, CM_OUTALL, CM_COUNT };
-enum PopupRow : uint8_t { PR_FINISH, PR_CANCEL, PR_CONTINUE, PR_COUNT };
+enum Scr : uint8_t { V_MAIN, V_LIST, V_EX, V_CONFIRM };
+enum ConfirmRow : uint8_t { CF_SAVE, CF_DISCARD, CF_BACK, CF_COUNT };
+struct StView { Scr scr=V_MAIN; uint8_t row=0; uint8_t crow=CF_SAVE; Scr back=V_MAIN; };
 
-struct RaceResult {
-  bool has=false;
-  uint8_t ex=EX_PUSHUP;
-  char name[2][21]={"",""};
-  float score[2]={0,0};
-  float target=0;
-  float durS[2]={0,0};
-  int8_t winner=-1;   // 0=st1, 1=st2, -1=tie
-};
-
-inline const char* dispName(const Station& s){
-  return s.name[0]?s.name:(s.user[0]?s.user:"-");
-}
+// OLED yazi tipi ASCII: Turkce harfsiz basliklar
+inline const char* exTitle(uint8_t e){static const char* k[]={"SINAV","SQUAT","PLANK","HANGBOARD"};return e<EX_COUNT?k[e]:"?";}
+inline const char* dispName(const Station& s){ return s.name[0]?s.name:(s.user[0]?s.user:"-"); }
 
 struct Ui {
   bool oledOk=false;
-  UiScreen scr=SCR_WELCOME;
-  uint8_t sel=0, prevUsers=0;
-  uint8_t sRow=SM_EX, sTop=0;
-  uint8_t cRow=CM_START, cTop=0;
-  uint8_t pRow=PR_FINISH;
-  RaceResult race;
-  uint32_t lastOfferId[2]={0,0};
+  uint8_t sel=0;                 // secili istasyon (joystick komutlari yalnizca buna uygulanir)
+  StView v[2];
   uint32_t lastDraw=0, lastInput=0, toastUntil=0;
   char toast[24]="";
-  char screen[480]="";   // son cizilen metin (testler ve seri hata ayiklama icin)
+  char screen[480]="";           // son cizilen metin (testler ve seri hata ayiklama icin)
 
   void begin(){
 #if ENABLE_OLED
@@ -79,254 +53,74 @@ struct Ui {
     Wire.setClock(400000);                  // 1 KB tampon ~25 ms'de gonderilir
     oledOk=display.begin(SSD1306_SWITCHCAPVCC,OLED_ADDR);
     Serial.printf("{\"type\":\"info\",\"msg\":\"OLED %s\"}\n",oledOk?"OK":"NOT FOUND (0x3C) - continuing without display");
-    if(oledOk){
-      display.setTextWrap(false);
-      display.clearDisplay();
-      display.setTextColor(SSD1306_WHITE);
-      display.setTextSize(2);
-      display.setCursor(4,10);
-      display.print("ClimbTrack");
-      display.drawLine(0,31,127,31,SSD1306_WHITE);
-      display.setTextSize(1);
-      display.setCursor(14,39);
-      display.print("Scan RFID card...");
-      display.setCursor(18,54);
-      display.print("Waiting for user");
-      display.display();
-    }
+    if(oledOk){ display.setTextWrap(false); display.clearDisplay(); display.setTextColor(SSD1306_WHITE); drawWelcome(); display.display(); }
 #endif
   }
   void say(const char* m,uint32_t now,uint32_t ms=1800){strncpy(toast,m,23);toast[23]=0;toastUntil=now+ms;}
 
-  void setRaceResult(uint8_t ex,const char* n0,float s0,float d0,const char* n1,float s1,float d1,float tgt){
-    race.has=true; race.ex=ex; race.target=tgt;
-    strncpy(race.name[0],n0?n0:"P1",20); race.name[0][20]=0;
-    strncpy(race.name[1],n1?n1:"P2",20); race.name[1][20]=0;
-    race.score[0]=s0; race.score[1]=s1; race.durS[0]=d0; race.durS[1]=d1;
-    if(s0>s1+0.01f) race.winner=0;
-    else if(s1>s0+0.01f) race.winner=1;
-    else race.winner=-1;
-  }
-
-  uint8_t userCount()const{
-    uint8_t u=0;
-    if(st[0].hasUser())++u;
-    if(NST>1&&st[1].hasUser())++u;
-    return u;
-  }
-
-  // Kullanici sayisina ve aktif set durumuna gore ekrani otomatik ayarlar.
+  uint8_t userCount()const{ uint8_t u=0; for(uint8_t i=0;i<NST;i++) if(st[i].hasUser())++u; return u; }
+  // Kullanicisi olmayan istasyonun ekrani sifirlanir; secili istasyon bos kaldiysa dolu olana gecilir.
   void syncMode(uint32_t now){
     (void)now;
-    uint8_t u=userCount();
-    if(u==0){
-      scr=SCR_WELCOME; sel=0; prevUsers=0; return;
-    }
-    if(u==1){
-      uint8_t idx=st[0].hasUser()?0:1;
-      sel=idx;
-      if(st[idx].running()){
-        if(scr!=SCR_WORK_POPUP) scr=SCR_SINGLE_WORK;
-      } else if(scr==SCR_SINGLE_LAST && prevUsers==1){
-        // son sonuc ekraninda kal
-      } else if(scr==SCR_SINGLE_MENU && prevUsers==1){
-        // mevcut secili menü satirini koru
-      } else {
-        scr=SCR_SINGLE_MENU; sRow=SM_EX; sTop=0;
-      }
-      prevUsers=1;
-      return;
-    }
-    // u == 2 (Competition / VS mode)
-    if(prevUsers<2 && !st[0].running() && !st[1].running()){
-      st[1].setExercise(st[0].ex);
-      st[1].target[st[1].ex]=st[0].target[st[0].ex];
-      cRow=CM_START; cTop=0;
-    }
-    if(st[0].running()||st[1].running()){
-      if(scr!=SCR_WORK_POPUP) scr=SCR_COMP_WORK;
-    } else if(scr==SCR_COMP_RESULT && prevUsers==2){
-      // yarisma sonuc ekraninda kal
-    } else if(scr==SCR_COMP_MENU && prevUsers==2){
-      // mevcut secili satir korunsun
-    } else {
-      scr=SCR_COMP_MENU;
-      if(prevUsers<2){cRow=CM_START;cTop=0;}
-    }
-    prevUsers=2;
+    for(uint8_t i=0;i<2;i++) if(i>=NST||!st[i].hasUser()) v[i]=StView();
+    if(sel>=NST||!st[sel].hasUser()){ for(uint8_t i=0;i<NST;i++) if(st[i].hasUser()){sel=i;return;} sel=0; }
+  }
+  void focus(uint8_t i){ if(i<NST) sel=i; }
+  void loggedIn(uint8_t i){ if(i<2){ v[i]=StView(); focus(i); } }
+  void askLogout(uint8_t i){
+    if(i>=NST)return;
+    StView& w=v[i]; if(w.scr!=V_CONFIRM) w.back=w.scr;
+    w.scr=V_CONFIRM; w.crow=CF_SAVE; sel=i;
+  }
+  static uint8_t firstOpen(const Station& s){ for(uint8_t e=0;e<EX_COUNT;e++) if(!s.exDone(e)) return e; return EX_COUNT; }
+  void openExercise(uint8_t i,uint8_t e){
+    Station& s=st[i]; if(s.running()||e>=EX_COUNT) return;
+    s.setExercise(e); v[i].scr=V_EX;
   }
 
-  // ---- joystick olaylari ----
+  // ---- joystick ----
   void onJoy(JoyEv e,uint32_t now){
     if(e==JOY_NONE)return;
     lastInput=now;
-    if(scr==SCR_SINGLE_MENU && !st[sel].running() && planOffer(sel) && (e==JOY_RIGHT||e==JOY_LEFT)){
-      if(e==JOY_RIGHT){ planAccept(sel); say("Offer accepted",now,1400); }
-      else { planReject(sel); say("Offer rejected",now,1400); }
+    if(sel>=NST)sel=0;
+    Station& s=st[sel]; StView& w=v[sel];
+    if(!s.hasUser()){ if(e==JOY_PRESS) say("KART OKUTUN",now,1200); return; }
+    // iki kullanici: SAG/SOL secili kullaniciyi degistirir (onay ekrani haric)
+    if((e==JOY_LEFT||e==JOY_RIGHT)&&w.scr!=V_CONFIRM){
+      if(userCount()==2){ sel=1-sel; char m[24]; snprintf(m,24,"SECILI: %.13s",dispName(st[sel])); say(m,now,900); }
       return;
     }
-    switch(scr){
-      case SCR_WELCOME:
-        if(e==JOY_PRESS) say("Scan RFID card",now,1200);
-        break;
-      case SCR_SINGLE_MENU:
-        onSingleMenu(e,now);
-        break;
-      case SCR_SINGLE_WORK:
-      case SCR_COMP_WORK:
-        if(e==JOY_PRESS){ pRow=PR_FINISH; scr=SCR_WORK_POPUP; }
-        break;
-      case SCR_WORK_POPUP:
-        onPopup(e,now);
-        break;
-      case SCR_SINGLE_LAST:
-        if(e==JOY_PRESS){ scr=SCR_SINGLE_MENU; }
-        break;
-      case SCR_COMP_MENU:
-        onCompMenu(e,now);
-        break;
-      case SCR_COMP_RESULT:
-        if(e==JOY_PRESS){ scr=SCR_COMP_MENU; }
-        break;
-    }
-  }
-
-  void onSingleMenu(JoyEv e,uint32_t now){
-    Station& s=st[sel];
-    switch(e){
-      case JOY_UP:   sRow=(sRow+SM_COUNT-1)%SM_COUNT; break;
-      case JOY_DOWN: sRow=(sRow+1)%SM_COUNT; break;
-      case JOY_LEFT: case JOY_RIGHT: adjustSingle(s,e==JOY_RIGHT?1:-1,now); break;
-      case JOY_PRESS: pressSingle(s,now); break;
-      default: break;
-    }
-    if(sRow<sTop)sTop=sRow;
-    if(sRow>sTop+4)sTop=sRow-4;
-  }
-
-  void adjustSingle(Station& s,int dir,uint32_t now){
-    char m[24]="";
-    switch(sRow){
-      case SM_EX:{
-        int e=(s.ex+EX_COUNT+dir)%EX_COUNT;
-        s.setExercise(e);
-        snprintf(m,24,"%s",exLabel(e));
-        break;
-      }
-      case SM_TARGET:{
-        float step=exIsReps(s.ex)?1:5, mx=exIsReps(s.ex)?100:600;
-        float v=s.target[s.ex]+dir*step; if(v<1)v=1; if(v>mx)v=mx; s.target[s.ex]=v;
-        snprintf(m,24,"Target %.0f",v);
-        break;
-      }
-      case SM_REST:{
-        float v=s.restPlan+15*dir; if(v<0)v=0; if(v>600)v=600; s.restPlan=v;
-        snprintf(m,24,"Rest %.0fs",v);
-        break;
-      }
-      case SM_CAL_A: case SM_CAL_B:{
-        Calib c=s.cal[s.ex]; float& f=sRow==SM_CAL_A?c.a:c.b; f+=dir;
-        if(calibValid(s.ex,c)){s.cal[s.ex]=c;snprintf(m,24,"Cal %.0f/%.0f",c.a,c.b);}
-        else snprintf(m,24,"Invalid cal");
-        break;
-      }
-      default: break;
-    }
-    if(m[0]){say(m,now,1100);Serial.printf("{\"type\":\"ui\",\"station_id\":%u,\"msg\":\"%s\"}\n",s.id,m);}
-  }
-
-  void pressSingle(Station& s,uint32_t now){
-    char m[24]="";
-    switch(sRow){
-      case SM_EX:
-        adjustSingle(s,1,now);
-        break;
-      case SM_START:
-        startStation(sel,now);
-        if(s.running()) scr=SCR_SINGLE_WORK;
-        break;
-      case SM_LAST:
-        scr=SCR_SINGLE_LAST;
-        break;
-      case SM_LOGOUT:
-        s.logout();
-        say("Logged out",now,1200);
-        syncMode(now);
-        break;
-      case SM_CAL_A: case SM_CAL_B:{
-        if(!s.sensorOk(now)||s.dist<2){say("No sensor echo",now);bz.play(SND_ERROR,0,1,now);return;}
-        Calib c=s.cal[s.ex]; (sRow==SM_CAL_A?c.a:c.b)=s.dist;
-        if(calibValid(s.ex,c)){
-          s.cal[s.ex]=c; snprintf(m,24,"Set %.1fcm",s.dist); say(m,now); bz.play(SND_CARD,s.id,1,now);
-          Serial.printf("{\"type\":\"ui\",\"station_id\":%u,\"msg\":\"cal %.1f %.1f\"}\n",s.id,c.a,c.b);
-        } else say("Invalid cal",now);
-        break;
-      }
-      default:
-        sRow=(sRow+1)%SM_COUNT;
-        break;
-    }
-  }
-
-  void onCompMenu(JoyEv e,uint32_t now){
-    switch(e){
-      case JOY_UP:   cRow=(cRow+CM_COUNT-1)%CM_COUNT; break;
-      case JOY_DOWN: cRow=(cRow+1)%CM_COUNT; break;
-      case JOY_LEFT: case JOY_RIGHT: adjustComp(e==JOY_RIGHT?1:-1,now); break;
-      case JOY_PRESS: pressComp(now); break;
-      default: break;
-    }
-    if(cRow<cTop)cTop=cRow;
-    if(cRow>cTop+4)cTop=cRow-4;
-  }
-
-  void adjustComp(int dir,uint32_t now){
-    char m[24]="";
-    if(cRow==CM_EX){
-      int e=(st[0].ex+EX_COUNT+dir)%EX_COUNT;
-      st[0].setExercise(e);
-      st[1].setExercise(e);
-      st[1].target[e]=st[0].target[e];
-      snprintf(m,24,"VS: %s",exLabel(e));
-    } else if(cRow==CM_TARGET){
-      float step=exIsReps(st[0].ex)?1:5, mx=exIsReps(st[0].ex)?100:600;
-      float v=st[0].target[st[0].ex]+dir*step; if(v<1)v=1; if(v>mx)v=mx;
-      st[0].target[st[0].ex]=v;
-      st[1].target[st[1].ex]=v;
-      snprintf(m,24,"Target %.0f",v);
-    }
-    if(m[0]){say(m,now,1100);Serial.printf("{\"type\":\"ui\",\"station_id\":1,\"msg\":\"%s\"}\n",m);}
-  }
-
-  void pressComp(uint32_t now){
-    switch(cRow){
-      case CM_EX:     adjustComp(1,now); break;
-      case CM_START:  startRace(now); if(st[0].running()||st[1].running()) scr=SCR_COMP_WORK; break;
-      case CM_OUT1:   st[0].logout(); syncMode(now); break;
-      case CM_OUT2:   st[1].logout(); syncMode(now); break;
-      case CM_OUTALL: st[0].logout(); st[1].logout(); syncMode(now); break;
-      default:        cRow=(cRow+1)%CM_COUNT; break;
-    }
-  }
-
-  void onPopup(JoyEv e,uint32_t now){
-    switch(e){
-      case JOY_UP:   pRow=(pRow+PR_COUNT-1)%PR_COUNT; break;
-      case JOY_DOWN: pRow=(pRow+1)%PR_COUNT; break;
-      case JOY_PRESS:{
-        bool comp=(userCount()==2);
-        if(pRow==PR_FINISH){
-          if(comp){ finishRace(now); scr=SCR_COMP_RESULT; }
-          else { stopStation(sel,now); scr=SCR_SINGLE_LAST; }
-        } else if(pRow==PR_CANCEL){
-          if(comp){ cancelRace(now); scr=SCR_COMP_MENU; }
-          else { cancelStation(sel,now); scr=SCR_SINGLE_MENU; }
-        } else {
-          scr=comp?SCR_COMP_WORK:SCR_SINGLE_WORK;
+    switch(w.scr){
+      case V_MAIN:
+        if(e==JOY_UP||e==JOY_DOWN) w.row=w.row?0:1;
+        else if(e==JOY_PRESS){
+          if(w.row==0){ w.scr=V_LIST; w.row=firstOpen(s); }
+          else if(s.running()) askLogout(sel);
+          else logoutStation(sel,now);
         }
         break;
-      }
-      default: break;
+      case V_LIST:
+        if(e==JOY_UP) w.row=(w.row+EX_COUNT)%(EX_COUNT+1);
+        else if(e==JOY_DOWN) w.row=(w.row+1)%(EX_COUNT+1);
+        else if(e==JOY_PRESS){ if(w.row>=EX_COUNT){ w.scr=V_MAIN; w.row=0; } else openExercise(sel,w.row); }
+        break;
+      case V_EX:
+        if(e==JOY_PRESS){
+          if(s.running()) stopStation(sel,now);                       // seti bitir: sonuc kaydedilir
+          else if(s.exDone(s.ex)){ w.scr=V_LIST; w.row=firstOpen(s); }
+          else startStation(sel,now);                                 // sonraki set
+        } else if(!s.running()){ w.scr=V_LIST; w.row=s.ex; }          // YUKARI/ASAGI: listeye don (set yokken)
+        break;
+      case V_CONFIRM:
+        if(e==JOY_UP) w.crow=(w.crow+CF_COUNT-1)%CF_COUNT;
+        else if(e==JOY_DOWN) w.crow=(w.crow+1)%CF_COUNT;
+        else if(e==JOY_PRESS){
+          uint8_t i=sel;
+          if(w.crow==CF_SAVE){ stopStation(i,now); logoutStation(i,now); }
+          else if(w.crow==CF_DISCARD){ cancelStation(i,now); logoutStation(i,now); }
+          else w.scr=s.running()?V_EX:w.back;
+        }
+        break;
     }
   }
 
@@ -346,203 +140,110 @@ struct Ui {
     (void)x;(void)y;(void)size;(void)inv;(void)invW;
 #endif
   }
-
+  // Ust bant: baslik + hangi kullanici secili ([1] 2 = Kullanici 1 secili, iki kullanici aktif)
+  void header(const char* title){
+    char b[32]; const char* tag=userCount()==2?(sel?"1 [2]":"[1] 2"):(sel?" IST2":" IST1");
+    snprintf(b,sizeof b,"%-15.15s%s",title,tag); line(b,0,0,1,true,128);
+  }
   void drawWelcome(){
-    line("ClimbTrack",4,10,2);
+    line("ClimbTrack",4,8,2);
 #if ENABLE_OLED
-    if(oledOk)display.drawLine(0,31,127,31,SSD1306_WHITE);
+    if(oledOk)display.drawLine(0,29,127,29,SSD1306_WHITE);
 #endif
-    line("Scan RFID card...",14,39);
+    line("KART OKUTUN",31,36);
 #if ENABLE_WIFI
-    line(netConnected()?"WiFi: CONNECTED":"WiFi: connecting...",8,54);
+    line(netConnected()?"WiFi: BAGLI":"WiFi: baglaniyor...",16,52);
 #else
-    line("Waiting for user",18,54);
+    line("USB ile bagli",25,52);
 #endif
   }
-
-  void drawOffer(const PlanOffer& o){
-    char b[32];
-    snprintf(b,sizeof b,"IST%u %.11s",sel+1,o.user); line(b,0,0,1,true,128);
-    line(o.kind=='P'?"NEW PROGRAM":"NEW TARGET",0,12);
-    snprintf(b,sizeof b,"%s %.0f %s",exLabel(o.ex),o.target,exIsReps(o.ex)?"rep":"s"); line(b,0,24);
-    snprintf(b,sizeof b,"Rest %.0fs  %u/%u",o.rest,o.setNo,o.setTotal); line(b,0,36);
-    line("RIGHT:OK  LEFT:NO",0,54);
+  void drawMain(){
+    Station& s=st[sel]; StView& w=v[sel]; char b[32];
+    snprintf(b,sizeof b,"%.14s",dispName(s)); header(b);
+    line(w.row==0?"> HEDEF":"  HEDEF",4,16,2);
+    line(w.row==1?"> CIKIS":"  CIKIS",4,34,2);
+    if(userCount()==2) line("SAG/SOL: KULLANICI",0,56);
+    else line(s.progId?"PROGRAM: ANTRENOR":"PROGRAM: VARSAYILAN",0,56);
   }
-
-  void drawSingleMenu(uint32_t now){
-    Station& s=st[sel]; char b[32];
-    snprintf(b,sizeof b,"User: %.14s",dispName(s));
-    line(b,0,0,1,true,128);
-    for(uint8_t k=0;k<5;k++){
-      uint8_t r=sTop+k; if(r>=SM_COUNT)break;
-      const char* c=sRow==r?">":" ";
-      switch(r){
-        case SM_EX:     snprintf(b,sizeof b,"%sExercise: %s",c,exLabel(s.ex)); break;
-        case SM_TARGET: snprintf(b,sizeof b,"%sTarget:   %.0f %s",c,s.target[s.ex],exIsReps(s.ex)?"rep":"s"); break;
-        case SM_START:  snprintf(b,sizeof b,"%s[ START ]",c); break;
-        case SM_LAST:   snprintf(b,sizeof b,"%sLast Result",c); break;
-        case SM_LOGOUT: snprintf(b,sizeof b,"%sLogout",c); break;
-        case SM_REST:   snprintf(b,sizeof b,"%sRest:     %.0f s",c,s.restPlan); break;
-        case SM_CAL_A:  snprintf(b,sizeof b,"%sCal %s: %.0fcm",c,exIsReps(s.ex)?"UP":"MIN",s.cal[s.ex].a); break;
-        default:        snprintf(b,sizeof b,"%sCal %s: %.0fcm",c,exIsReps(s.ex)?"DN":"MAX",s.cal[s.ex].b); break;
-      }
-      line(b,0,12+k*9);
+  void drawList(){
+    Station& s=st[sel]; StView& w=v[sel]; char b[32];
+    header("HEDEF");
+    for(uint8_t r=0;r<=EX_COUNT;r++){
+      const char* c=w.row==r?">":" ";
+      if(r==EX_COUNT) snprintf(b,sizeof b,"%sGERI",c);
+      else if(s.exDone(r)) snprintf(b,sizeof b,"%s%-10s TAMAM",c,exTitle(r));
+      else snprintf(b,sizeof b,"%s%-10s %u/%u SET",c,exTitle(r),(unsigned)s.done[r],(unsigned)s.plan[r].sets);
+      line(b,0,12+r*10);
     }
-    if(s.sensorOk(now)&&s.dist>=2) snprintf(b,sizeof b,"%.0fcm | 2nd card=VS",s.dist);
-    else snprintf(b,sizeof b,"NO SENS | 2nd=VS");
-    line(b,0,56);
   }
-
-  void drawSingleWork(uint32_t now){
-    Station& s=st[sel]; char b[32];
-    snprintf(b,sizeof b,"%.11s | %s",dispName(s),exLabel(s.ex));
-    line(b,0,0,1,true,128);
-    if(exIsReps(s.ex)) snprintf(b,sizeof b,"%u",s.motion.full);
-    else snprintf(b,sizeof b,"%.1f",s.motion.currentHoldMs(now)/1000.0f);
-    line(b,40,16,3);
-    if(!s.motion.armed && exIsReps(s.ex)) snprintf(b,sizeof b,"GET READY");
-    else if(exIsReps(s.ex)){
-      if(s.sensorOk(now)&&s.dist>=2) snprintf(b,sizeof b,"/%.0f rep  %.0fcm",s.target[s.ex],s.dist);
-      else snprintf(b,sizeof b,"/%.0f rep  NO SENS",s.target[s.ex]);
+  void drawEx(uint32_t now){
+    Station& s=st[sel]; uint8_t e=s.ex; const ExPlan& P=s.plan[e]; bool rep=exIsReps(e); char b[32];
+    header(exTitle(e));
+    const char* unit=rep?"TEKRAR":"SN";
+    if(s.running()){
+      snprintf(b,sizeof b,"SET %u/%u",(unsigned)s.done[e]+1,(unsigned)P.sets); line(b,0,13);
+      float cur=rep?(float)s.motion.full:s.motion.currentHoldMs(now)/1000.0f;
+      snprintf(b,sizeof b,"%.0f/%.0f",cur,s.setTarget); line(b,0,24,2);
+      line(unit,(int)strlen(b)*12+4,31);
+      bool sens=s.sensorOk(now)&&s.dist>=2;
+      if(!sens) snprintf(b,sizeof b,"SENSOR YOK");
+      else if(rep&&!s.motion.armed) snprintf(b,sizeof b,"BASLANGIC KONUMU");
+      else if(cur>=s.setTarget) snprintf(b,sizeof b,cur>s.setTarget&&rep?"HEDEF +%.0f  DEVAM!":"HEDEF TAMAM",cur-s.setTarget);
+      else if(!rep) snprintf(b,sizeof b,"%s",s.motion.holding?"POZISYONDA":"POZISYON DISI");
+      else if(s.motion.half) snprintf(b,sizeof b,"YARIM: %u",(unsigned)s.motion.half);
+      else b[0]=0;
+      if(b[0]) line(b,0,43);
+      line("SW: SETI BITIR",0,55);
+      return;
+    }
+    if(s.exDone(e)){
+      snprintf(b,sizeof b,"TAMAMLANDI %u/%u SET",(unsigned)s.done[e],(unsigned)P.sets); line(b,0,16);
+      if(s.lastRes.has&&s.lastRes.ex==e){ snprintf(b,sizeof b,"SON SET: %.0f/%.0f %s",s.lastRes.actual,s.lastRes.target,unit); line(b,0,28); }
+      line("SW: LISTEYE DON",0,55);
+      return;
+    }
+    uint8_t d=s.done[e];
+    if(s.lastRes.has&&s.lastRes.ex==e&&!s.lastRes.valid){ line("GECERSIZ OLCUM",0,13); line("SETI TEKRARLAYIN",0,23); }
+    else if(d&&s.lastRes.has&&s.lastRes.ex==e){
+      snprintf(b,sizeof b,"SET %u/%u KAYDEDILDI",(unsigned)d,(unsigned)P.sets); line(b,0,13);
+      snprintf(b,sizeof b,"%.0f/%.0f %s",s.lastRes.actual,s.lastRes.target,unit); line(b,0,23);
     } else {
-      if(s.sensorOk(now)&&s.dist>=2) snprintf(b,sizeof b,"%s/%.0fs %.0fcm",s.motion.holding?"HOLD":"---",s.target[s.ex],s.dist);
-      else snprintf(b,sizeof b,"%s/%.0fs NO SENS",s.motion.holding?"HOLD":"---",s.target[s.ex]);
+      snprintf(b,sizeof b,"SET %u/%u",(unsigned)d+1,(unsigned)P.sets); line(b,0,13);
+      snprintf(b,sizeof b,"HEDEF %.0f %s",P.target,unit); line(b,0,23);
     }
-    line(b,2,42);
-    line("SW: Finish / Cancel",2,55);
+    float r=s.restSeconds(now);
+    if(s.state==ST_REST&&r>=0) snprintf(b,sizeof b,"DINLENME %.0f/%.0f SN",r,s.restPlan);
+    else snprintf(b,sizeof b,"DINLENME %.0f SN",P.rest);
+    line(b,0,34);
+    line("ASAGI: LISTE",0,45);
+    snprintf(b,sizeof b,"SW: SET %u BASLAT",(unsigned)d+1); line(b,0,55);
   }
-
-  void drawSingleLast(){
-    Station& s=st[sel]; char b[32];
-    line("=== Last Result ===",4,0);
-#if ENABLE_OLED
-    if(oledOk)display.drawLine(0,10,127,10,SSD1306_WHITE);
-#endif
-    if(!s.lastRes.has){
-      line("No workouts yet.",12,28);
-    } else {
-      snprintf(b,sizeof b,"User: %.14s",dispName(s)); line(b,2,14);
-      snprintf(b,sizeof b,"Ex:   %s",exLabel(s.lastRes.ex)); line(b,2,24);
-      snprintf(b,sizeof b,"Done: %.1f / %.0f %s",s.lastRes.actual,s.lastRes.target,exIsReps(s.lastRes.ex)?"rep":"s"); line(b,2,34);
-      snprintf(b,sizeof b,"Time: %.1fs %s",s.lastRes.durS,s.lastRes.valid?"OK":"INVAL"); line(b,2,44);
-    }
-    line("Press SW: Menu",16,56);
-  }
-
-  void drawCompMenu(uint32_t now){
-    char b[32];
-    snprintf(b,sizeof b,"%.7s",dispName(st[0])); line(b,0,0,1,true,54);
-    line("VS",58,1);
-    snprintf(b,sizeof b,"%.7s",dispName(st[1])); line(b,74,0,1,true,54);
-    for(uint8_t k=0;k<5;k++){
-      uint8_t r=cTop+k; if(r>=CM_COUNT)break;
-      const char* c=cRow==r?">":" ";
-      switch(r){
-        case CM_EX:     snprintf(b,sizeof b,"%sExercise: %s",c,exLabel(st[0].ex)); break;
-        case CM_TARGET: snprintf(b,sizeof b,"%sTarget:   %.0f %s",c,st[0].target[st[0].ex],exIsReps(st[0].ex)?"rep":"s"); break;
-        case CM_START:  snprintf(b,sizeof b,"%s[ START RACE ]",c); break;
-        case CM_OUT1:   snprintf(b,sizeof b,"%sLogout %.11s",c,dispName(st[0])); break;
-        case CM_OUT2:   snprintf(b,sizeof b,"%sLogout %.11s",c,dispName(st[1])); break;
-        default:        snprintf(b,sizeof b,"%sLogout Both",c); break;
-      }
-      line(b,0,12+k*9);
-    }
-    char d1[10],d2[10];
-    if(st[0].sensorOk(now)&&st[0].dist>=2)snprintf(d1,sizeof d1,"%.0fcm",st[0].dist);else strcpy(d1,"--");
-    if(st[1].sensorOk(now)&&st[1].dist>=2)snprintf(d2,sizeof d2,"%.0fcm",st[1].dist);else strcpy(d2,"--");
-    snprintf(b,sizeof b,"S1:%s  S2:%s",d1,d2);
-    line(b,0,56);
-  }
-
-  void compColumn(uint8_t i,int x,uint32_t now){
-    Station& s=st[i]; char b[20];
-    snprintf(b,sizeof b,"%.9s",dispName(s)); line(b,x,0,1,true,62);
-    if(exIsReps(s.ex)) snprintf(b,sizeof b,"%u",s.motion.full);
-    else snprintf(b,sizeof b,"%.1f",s.motion.currentHoldMs(now)/1000.0f);
-    line(b,x+8,13,2);
-    if(!s.motion.armed && exIsReps(s.ex)) snprintf(b,sizeof b,"READY");
-    else if(exIsReps(s.ex)) snprintf(b,sizeof b,"/%.0f rep",s.target[s.ex]);
-    else snprintf(b,sizeof b,"%s/%.0f",s.motion.holding?"HOLD":"---",s.target[s.ex]);
-    line(b,x+2,32);
-    if(s.sensorOk(now)&&s.dist>=2) snprintf(b,sizeof b,"%.0fcm",s.dist);
-    else snprintf(b,sizeof b,"NO ECHO");
-    line(b,x+2,42);
-  }
-
-  void drawCompWork(uint32_t now){
-    compColumn(0,0,now);
-    compColumn(1,66,now);
-#if ENABLE_OLED
-    if(oledOk){display.drawLine(63,0,63,52,SSD1306_WHITE);display.drawLine(0,52,127,52,SSD1306_WHITE);}
-#endif
-    char b[28];
-    snprintf(b,sizeof b,"VS %s | SW:End",exLabel(st[0].ex));
-    line(b,4,55);
-  }
-
-  void drawCompResult(){
-    char b[28];
-    if(race.winner==0) snprintf(b,sizeof b,"WINNER: %.12s!",race.name[0]);
-    else if(race.winner==1) snprintf(b,sizeof b,"WINNER: %.12s!",race.name[1]);
-    else snprintf(b,sizeof b,"TIE / DRAW!");
-    line(b,0,0,1,true,128);
-    for(uint8_t i=0;i<2;i++){
-      int x=i?66:2;
-      snprintf(b,sizeof b,"%.9s",race.name[i]); line(b,x,14);
-      snprintf(b,sizeof b,exIsReps(race.ex)?"%.0f":"%.1f",race.score[i]); line(b,x+6,25,2);
-      snprintf(b,sizeof b,"%.1fs",race.durS[i]); line(b,x+2,43);
-    }
-#if ENABLE_OLED
-    if(oledOk){display.drawLine(63,12,63,52,SSD1306_WHITE);display.drawLine(0,52,127,52,SSD1306_WHITE);}
-#endif
-    line("Press SW: Menu",18,55);
-  }
-
-  void drawPopup(){
-#if ENABLE_OLED
-    if(oledOk){
-      display.fillRect(8,10,112,44,SSD1306_BLACK);
-      display.drawRect(8,10,112,44,SSD1306_WHITE);
-      display.drawLine(8,22,119,22,SSD1306_WHITE);
-    }
-#endif
-    line("Workout Active",20,13);
-    const char* items[PR_COUNT]={"Finish & Save","Cancel (NoSave)","Continue"};
-    for(uint8_t i=0;i<PR_COUNT;i++){
-      char b[24];
-      snprintf(b,sizeof b,"%s%s",pRow==i?"> ":"  ",items[i]);
-      line(b,13,25+i*9);
-    }
+  void drawConfirm(){
+    StView& w=v[sel];
+    header("SET DEVAM EDIYOR");
+    const char* items[CF_COUNT]={"KAYDET VE CIK","KAYDETMEDEN CIK","VAZGEC"};
+    for(uint8_t i=0;i<CF_COUNT;i++){ char b[24]; snprintf(b,sizeof b,"%s%s",w.crow==i?"> ":"  ",items[i]); line(b,0,16+i*12); }
   }
 
   void update(uint32_t now){
+    if(sel>=NST)sel=0;
     for(uint8_t i=0;i<NST;i++){
-      const PlanOffer* o=planOffer(i);
-      if(o && o->id!=lastOfferId[i]){ lastOfferId[i]=o->id; bz.play(SND_CARD,i+1,1,now); }
-    }
-    if(scr==SCR_WORK_POPUP && now-lastInput>MENU_TIMEOUT_MS){
-      scr=(userCount()==2)?SCR_COMP_WORK:SCR_SINGLE_WORK;
+      StView& w=v[i];
+      if(w.scr==V_CONFIRM&&!st[i].running()&&!st[i].hasUser()) w=StView();
+      if(w.scr==V_CONFIRM&&now-lastInput>MENU_TIMEOUT_MS) w.scr=st[i].running()?V_EX:w.back;   // onay unutulursa set devam eder
+      if(st[i].running()&&w.scr!=V_CONFIRM) w.scr=V_EX;                                         // seri komutla baslayan set de gorunur
     }
     if(now-lastDraw<200)return;
     lastDraw=now; screen[0]=0;
 #if ENABLE_OLED
     if(oledOk)display.clearDisplay();
 #endif
-    switch(scr){
-      case SCR_WELCOME:     drawWelcome(); break;
-      case SCR_SINGLE_MENU:
-        if(!st[sel].running() && planOffer(sel)) drawOffer(*planOffer(sel));
-        else drawSingleMenu(now);
-        break;
-      case SCR_SINGLE_WORK: drawSingleWork(now); break;
-      case SCR_SINGLE_LAST: drawSingleLast(); break;
-      case SCR_COMP_MENU:   drawCompMenu(now); break;
-      case SCR_COMP_WORK:   drawCompWork(now); break;
-      case SCR_COMP_RESULT: drawCompResult(); break;
-      case SCR_WORK_POPUP:
-        if(userCount()==2) drawCompWork(now); else drawSingleWork(now);
-        drawPopup();
-        break;
+    if(!st[sel].hasUser()) drawWelcome();
+    else switch(v[sel].scr){
+      case V_MAIN:    drawMain(); break;
+      case V_LIST:    drawList(); break;
+      case V_EX:      drawEx(now); break;
+      case V_CONFIRM: drawConfirm(); break;
     }
     if(now<toastUntil){
 #if ENABLE_OLED

@@ -1,12 +1,26 @@
 # Test durumu: ne doğrulandı, ne doğrulanmadı
 
-Tarih: 21.12.2026 (panel yenilemesi sonrası güncellendi). **Bu paketin hiçbir parçası henüz gerçek Deneyap Kart'a yüklenip denenmedi.** Aşağıdaki "doğrulandı" satırları yazılım testleri ve derleme kontrolleridir.
+Tarih: 23.12.2026 (antrenör/sporcu paneli, RFID oturumu, AI öneri → antrenör onayı → PROG akışı). **Bu sürüm gerçek Deneyap Kart'a yüklenip denenmedi.** Aşağıdaki “doğrulandı” satırları yazılım testleri, derleme kontrolleri ve simülasyondur.
 
-## Son çalıştırma (21.12.2026, Windows 11, Python 3.12.10, scikit-learn 1.6.1, pandas 3.1.2, numpy 2.5.5)
-- `python run_tests.py`: **5/5 Python testi geçti** (test_app, test_rest, test_rfid, test_duo, test_ui_api).
-- **C++ firmware testleri bu makinede ÇALIŞTIRILMADI** (g++ yok, otomatik atlandı). Firmware bu güncellemede değiştirilmedi; C++ sonuçları önceki çalıştırmaya aittir. `test_duo` önceden kaydedilmiş firmware simülasyon çıktısını (`tests/fixtures/duo_sim_output.jsonl`) kullandı.
-- Firmware bu güncellemede **arduino-cli ile yeniden derlenmedi** (değişiklik yok).
-- Düzeltilen hata: SQLite bağlantıları `with` bloğunda kapanmıyordu; Windows'ta veri tabanı dosyası kilitli kalıyor ve testler geçici klasörü silerken başarısız oluyordu. `db.connect()` artık bağlantıyı kapatıyor.
+## Son çalıştırma (23.12.2026, Windows 11, Python 3.12)
+- `python run_tests.py`: **ALL PASSED**: test_app, test_rest, test_rfid, test_duo, test_ui_api, test_roles, test_blynk, test_planner, **test_workflow (yeni)**; test_plan_link g++ olmadığı için SKIP.
+- **C++ firmware simülasyonları bu makinede ÇALIŞTIRILMADI**: g++ yok, ve derlenen test programlarını Windows Uygulama Denetimi engelliyor.
+  `tests/duo_sim.cpp` (yeni akışa göre yeniden yazıldı), `plan_sim.cpp`, `motion_test.cpp` ve tek istasyon / OLED'siz / buzzer'sız yapılandırma
+  zig (clang) ile `-std=c++17 -Wall -Wextra` **yalnızca derlendi**: hata ve uyarı yok. `test_duo` kayıtlı simülasyon çıktısını
+  (`tests/fixtures/duo_sim_output.jsonl`) kullandı; g++ olan makinede `python run_tests.py` yeni simülasyonu derleyip çalıştırır.
+- Firmware bu sürümde **arduino-cli ile ESP32 için derlenmedi** (`net.h` ESP32'ye özel bölümü bilgisayarda derlenemez). Yüklemeden önce Arduino IDE'de derleyin.
+- Panel JavaScript'i QuickJS ile sözdizimi denetimi ve sahte DOM üzerinde gerçek API yanıtlarıyla çalıştırıldı (antrenör 3 + sporcu 3 sayfa, hata yok). **Gerçek tarayıcıda görsel olarak denenmedi.**
+- Donanımsız uçtan uca: `demo_cihaz.py --onayla --hizli` ayrı veri tabanında çalıştı: iki sporcu paralel, hedef aşıldı, çıkışta kayıt + AI önerisi, onay, yeniden girişte PROG teslimi.
+
+## Yeni akış: neyin testi var
+| Kontrol | Nasıl | Sonuç |
+|---|---|---|
+| Demo kurulumu | `tests/test_workflow.py` | User 1 / User 2 / Coach (123), kartlar, örnek geçmiş yalnızca ilk açılışta; tekrar açılışta çift kayıt yok, mevcut kayıt silinmiyor; `123` LAN'dan reddediliyor |
+| İki sporcu bağımsız | `test_workflow.py`, `demo_cihaz.py` | iki istasyonun setleri, oturumları ve canlı durumu karışmıyor; bir sporcunun çıkışı diğerini etkilemiyor |
+| RFID çıkışı | `test_workflow.py` | logout olayı → istasyon boşalıyor, antrenman `sessions.ended_at` ile kapanıyor, setler o sporcunun antrenmanı olarak kayıtlı |
+| AI önerisi | `test_workflow.py` | çıkışta öneri (antrenör onayı bekler); tutulan hedef sınırlar içinde artıyor, zorlanılan korunuyor/azalıyor; düşük tutarlılık/çok kopmada artış yok; örnek ve cihaz verisi karışmıyor |
+| Antrenör programı cihaza | `test_workflow.py` (HTTP + ingest) | antrenör düzenleyip onaylıyor; sporcu öneriyi göremiyor/onaylayamıyor (403); sonraki RFID girişinde `PROG` gidiyor, cihaz program kimliğini bildirene kadar tekrar, sonra `delivered_at`; eski firmware PROG almıyor |
+| Panel yapısı | `test_ui_api.py` | antrenör/sporcu bölümleri var; Model Lab, tarayıcı demo modu ve teknik kaynak seçici yok; “gerçek 3D iskelet takibi değil” notu duruyor |
 
 ## Doğrulandı (bilgisayarda)
 | Kontrol | Nasıl | Sonuç |
@@ -18,10 +32,10 @@ Tarih: 21.12.2026 (panel yenilemesi sonrası güncellendi). **Bu paketin hiçbir
 | AI | `tests/test_app.py`, `test_duo.py` | 4 egzersiz için ayrı RF, kullanıcıya göre ayrık test, baseline, confusion matrix; öneri sınır dışına çıkmıyor; hareket modeli az veriyle eğitmeyi reddediyor |
 | Eski sürüm uyumu | `test_rest.py`, `test_rfid.py`, eski firmware testleri | eski veri tabanı göçü, eski tek istasyon mesajları ve RFID cevapları çalışıyor |
 | Panel (önceki sürüm) | Headless Chrome + sahte iki istasyon akışı (`tests/panel_feed_sim.py`) | iki 3D model ölçüme göre hareket ediyor, sparkline, replay, karşılaştırma, metrikler; konsol hatası yok |
-| Yeni dört sayfalı panel | Headless Chrome (SwiftShader) ekran görüntüleri, 1440 px ve 640 px genişlik | Live Training (demo: şınav, squat, plank, hangboard; tekrar/yarım tekrar sayımı, plank kopması), Athletes, AI Coach (tahmin + öneri + açıklama), Model Lab; JavaScript konsol hatası yok. **Gerçek istasyon verisiyle yeni panel görsel olarak denenmedi** (yalnızca API testleriyle) |
-| Panel API'si ve AI kuralları | `tests/test_ui_api.py` | eğitilmemiş model tahmin/öneri üretmiyor; yeniden eğitimde eski model dosyası siliniyor; gerçek veri yetersizliği egzersiz başına raporlanıyor; bench gerçek veriye sayılmıyor; `/api/dataset`, `/api/coach`, canlı ölçüm/sn; demo.js sunucuya istek atmıyor |
+| Önceki dört sayfalı panel (artık yok) | Headless Chrome (SwiftShader) ekran görüntüleri, 1440 px ve 640 px genişlik | Live Training (demo: şınav, squat, plank, hangboard; tekrar/yarım tekrar sayımı, plank kopması), Athletes, AI Coach (tahmin + öneri + açıklama), Model Lab; JavaScript konsol hatası yok. **Gerçek istasyon verisiyle yeni panel görsel olarak denenmedi** (yalnızca API testleriyle) |
+| Panel API'si ve AI kuralları | `tests/test_ui_api.py` | eğitilmemiş model tahmin/öneri üretmiyor; yeniden eğitimde eski model dosyası siliniyor; gerçek veri yetersizliği egzersiz başına raporlanıyor; bench gerçek veriye sayılmıyor; `/api/dataset`, `/api/coach`, canlı ölçüm/sn |
 
-Tümünü çalıştırmak: `python run_tests.py` (g++ olan makinede 6 C++ + 5 Python testi).
+Tümünü çalıştırmak: `python run_tests.py` (g++ olan makinede 6 C++ + 10 Python testi).
 
 Sentetik model sonuçları (test kullanıcıları eğitimde yok, baseline balanced accuracy %50): şınav %60, squat %73, plank %64, hangboard %68 balanced accuracy. **Sentetik veridir, gerçek performans kanıtı değildir.**
 
@@ -32,7 +46,9 @@ Sentetik model sonuçları (test kullanıcıları eğitimde yok, baseline balanc
 | İkinci HC-SR04 (D9/D13) | **Ekip bildirdi:** fiziksel devrede iki HC-SR04 test edildi ve çalışıyor (21.12.2026). Bu oturumda donanım denemesi yapılmadı. Ana firmware'in (`climbtrack_duo`, kesmeli ölçüm) bu pinlerle gerçek kartta çalıştığı, ekibin hangi sketch ile test ettiğine bağlıdır: `sensor_test` ve `climbtrack_duo` ikisiyle de doğrulayın. Girişim: sensörler birbirine bakarsa yanlış mesafe olabilir |
 | D9 (GPIO2) / D13 (GPIO12) açılış pinleri | Soğuk açılış, reset düğmesi, Arduino IDE ile yükleme ve ECHO bölücüsü takılıyken birkaç kez denenmeli. Riskler ve yedek pinler: `PIN_TABLOSU.md` |
 | Echo gerilim bölücü | Arkadaşın devresinde var mı bilinmiyor: **ölçün** |
-| Adafruit OLED çizimi | Ekran düzeni bilgisayarda metin olarak test edildi. Gerçek ekranda taşma / okunabilirlik denenmeli |
+| Adafruit OLED çizimi | Yeni HEDEF / CIKIS ekranları yalnızca derlendi; simülasyon çalıştırılamadı. Gerçek ekranda taşma / okunabilirlik denenmeli |
+| Yeni OLED/joystick akışı, buzzer sesleri | Kart girişi, HEDEF listesi, SW ile set başlat/bitir, SAĞ/SOL kullanıcı, aynı kartla çıkış (onaylı), tekrar/set/çıkış sesleri **gerçek kartta denenmedi** |
+| PROG komutunun Wi-Fi'de taşınması | Komut uzunluğu 160 karakter sınırı içinde; Wi-Fi kanalında gerçek cihazla denenmedi |
 | Joystick yönleri | Modül dönükse `joystick.h` içinde `JOY_SWAP_XY` / `JOY_INVERT_*` |
 | Aktif buzzer desenleri | Arkadaşın kodu aktif buzzer gibi kullanıyor; pasifse `BUZZER_PASSIVE 1` |
 | RFID + RGB LED (1A, GPIO13) | Kısa LED titremesi beklenir |

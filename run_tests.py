@@ -85,7 +85,8 @@ python_tests = [
     "test_roles",
     "test_blynk",
     "test_planner",
-    "test_plan_link"
+    "test_plan_link",
+    "test_workflow"
 ]
 
 for t in python_tests:

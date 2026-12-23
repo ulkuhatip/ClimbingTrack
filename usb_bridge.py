@@ -46,6 +46,9 @@ with serial.Serial(a.port,115200,timeout=1) as con:
                 else:print("SQLite:",r["note"])
             elif d.get("type")=="rfid":print("RFID:",r["note"])
             elif d.get("type") in ("offer_ack","offer_reply","target_applied","offer_cancelled"):print("PLAN:",r["note"])
-            for c in r["commands"]:send(c)
+            elif d.get("type")=="event" and r["note"]:print("SESSION:",r["note"])   # login / logout -> AI proposal
+            for c in r["commands"]:
+                if c.startswith("PROG "):print("PROGRAM ->",c)
+                send(c)
     except KeyboardInterrupt:pass
     finally:db.set_all_status("DISCONNECTED")

@@ -1,12 +1,14 @@
 #pragma once
 // Ortak buzzer, bloklamayan desen calici (delay yok).
 // Iki istasyon ayni buzzer'i kullanir: Istasyon 1 = tek bip, Istasyon 2 = cift kisa bip (kulakla ayirt edilir).
+// Sesler: gecerli tam tekrar = kisa bip, set kaydedildi = orta bip, egzersiz tamam = uc bip + uzun,
+// oturum kapandi (cikis) = inen iki ton. Hicbiri olcumu veya diger istasyonu bekletmez.
 #include <Arduino.h>
 #include "config.h"
 
 struct Beep { uint16_t ms; bool on; uint16_t hz; };
 enum Snd : uint8_t { SND_REP, SND_HALF, SND_TARGET, SND_START, SND_STOP, SND_INVALID, SND_HOLD_ON, SND_HOLD_OFF,
-                     SND_REST_10, SND_REST_END, SND_CARD, SND_ERROR, SND_TICK, SND_COUNT };
+                     SND_REST_10, SND_REST_END, SND_CARD, SND_ERROR, SND_TICK, SND_EX_DONE, SND_LOGOUT, SND_COUNT };
 
 struct Buzzer {
   Beep q[16]; uint8_t n=0, i=0, prio=0; uint32_t stepAt=0; bool active=false;
@@ -39,7 +41,9 @@ struct Buzzer {
       case SND_HOLD_OFF: add(150,true,hz/2);add(50,false); break;
       case SND_TARGET:   for(uint8_t k=0;k<3;k++){add(90,true,hz);add(70,false);} add(260,true,hz+400); break;
       case SND_START:    for(uint8_t k=0;k<reps;k++){add(80,true,hz);add(70,false);} add(160,true,hz+300); break;
-      case SND_STOP:     for(uint8_t k=0;k<reps;k++){add(380,true,hz);add(120,false);} break;
+      case SND_STOP:     for(uint8_t k=0;k<reps;k++){add(200,true,hz);add(90,false);} break;   // set kaydedildi
+      case SND_EX_DONE:  for(uint8_t k=0;k<3;k++){add(70,true,hz);add(60,false);} add(300,true,hz+300); break;
+      case SND_LOGOUT:   add(160,true,hz+300);add(60,false);add(260,true,hz-500); break;
       case SND_INVALID:  add(150,true,400);add(100,false);add(400,true,400); break;
       case SND_REST_10:  for(uint8_t k=0;k<reps;k++){add(80,true,hz);add(80,false);} break;
       case SND_REST_END: for(uint8_t k=0;k<reps;k++){add(200,true,hz);add(100,false);} add(400,true,hz+400); break;

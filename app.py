@@ -1,18 +1,20 @@
 """Local coach dashboard server (two stations). Standard library HTTP server, no framework.
 
-python app.py --demo                       # local only: http://127.0.0.1:8000
+python app.py --demo                       # local only: http://127.0.0.1:8000 (first start: demo accounts + sample history)
 CLIMBTRACK_TOKEN=... python app.py --lan   # also other devices on the same Wi-Fi (read-only, token login)
 
 Security model (class prototype on a trusted hotspot, plain HTTP, not encrypted):
 - The PC itself (127.0.0.1) has full access: register cards, train models, label sets.
 - Other LAN devices need the token once (/login?token=...), get an HttpOnly cookie and can only VIEW (GET).
 - The ESP32 posts to /api/ingest with the X-ClimbTrack-Token header (same token).
+- Accounts: coach and athlete sessions (HttpOnly cookie). An athlete only ever gets their own data; coach-only
+  endpoints answer 403. The local demo password (123) is accepted only from this PC, never from other devices.
 """
 import argparse,base64,datetime,hashlib,hmac,json,os,re,secrets,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse,parse_qs
-import db,ingest,planner
+import athletes,db,demo_seed,ingest,planner
 import pandas as pd
 from ai import capacity_model,model,motion_model
 ROOT=Path(__file__).resolve().parent
@@ -164,7 +166,7 @@ def _sanitize_station(r,ath_id):
     if r.get("user_id")==ath_id:return r
     busy=bool(r.get("user_id"))
     return {**r,"user_id":None,"name":None,"user_name":None,"rfid_uid":None,
-            "reps":0,"half_reps":0,"distance":None,"elapsed":None,
+            "reps":0,"half_reps":0,"distance":None,"elapsed":None,"session_id":None,"set_no":None,"set_total":None,"prog_id":None,
             "hang":None,"hold_longest":0,"in_position":0,"armed":0,
             "state":"IDLE","status":"IDLE" if r.get("connected") else r.get("status"),
             "rate_hz":0.0,"busy_other":busy}
@@ -185,11 +187,15 @@ def live_payload(after,ath_id=None):
             if r.get("user_id")==ath_id:allowed.add(i)
             else:r=_sanitize_station(r,ath_id)
         stations.append(r)
+    for r in stations:   # sets already recorded in the athlete's current session (live page: "Bu antrenman")
+        r["session_sets"]=[{k:x[k] for k in ("exercise","set_index","target","actual","recorded_at")}
+                           for x in db.session_sets(r["user_id"],r["session_id"])] if r.get("user_id") and r.get("session_id") else []
     samples=db.recent_samples(after)
     if ath_id is not None:
         samples=[p for p in samples if p["station_id"] in allowed]
     return {"stations":stations,"samples":samples,"server_time":now}
 
+COACH_POSTS=("/api/programs/approve","/api/programs/reject","/api/programs/suggest")
 class Handler(BaseHTTPRequestHandler):
     server_version="ClimbTrack"
     def log_message(self,fmt,*args):pass
@@ -257,6 +263,18 @@ class Handler(BaseHTTPRequestHandler):
                     sts=[_sanitize_station(r,ath) for r in sts]
                     lv=_sanitize_station(lv,ath) if lv else {}
                 return self.respond({"counts":db.counts(),"live":lv,"stations":sts,"rows":rows,"local":self.is_local()})
+            if url.path=="/api/athletes":
+                if ath is not None:return self.respond({"athletes":[a for a in athletes.athlete_cards() if a["user_id"]==ath]})
+                return self.respond({"athletes":athletes.athlete_cards()})
+            if url.path=="/api/athlete":
+                u=ath if ath is not None and not arg("user") else arg("user")
+                if ath is not None and u!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                return self.respond(athletes.overview(u))
+            if url.path=="/api/programs":
+                u=ath if ath is not None and not arg("user") else arg("user")
+                if ath is not None and u!=ath:return self.respond({"error":"Yalnızca kendi verilerinizi görebilirsiniz"},403)
+                # athletes see only programs their coach approved and sent, never pending AI proposals
+                return self.respond(planner.coach_view(u,include_proposal=ath is None))
             if url.path=="/api/history/users":
                 source=arg("source","synthetic")
                 if source not in SOURCE_GROUPS:raise ValueError("Invalid source")
@@ -341,8 +359,10 @@ class Handler(BaseHTTPRequestHandler):
             pass
         elif ath is not None and path in ("/api/predict","/api/recommend","/api/plans","/api/plans/decide","/api/plans/cancel","/api/plans/resend"):
             pass
-        elif s and s["r"]=="coach" and path in ("/api/predict","/api/recommend","/api/plans","/api/plans/cancel","/api/plans/resend"):
+        elif s and s["r"]=="coach" and path in ("/api/predict","/api/recommend","/api/plans","/api/plans/cancel","/api/plans/resend")+COACH_POSTS:
             pass
+        elif ath is not None and path in COACH_POSTS:
+            return self.respond({"error":"Bu işlem yalnızca antrenör içindir"},403)
         elif not self.is_local():
             return self.respond({"error":"Read-only from other devices: changes only on the dashboard PC"},403)
         try:
@@ -352,6 +372,9 @@ class Handler(BaseHTTPRequestHandler):
             d=json.loads(self.rfile.read(length))
             if path!="/api/ingest" and not isinstance(d,dict):raise ValueError("Invalid request")
             if path=="/api/login":
+                if not self.is_local() and d.get("password")==demo_seed.DEMO_PASSWORD:
+                    time.sleep(0.5)
+                    return self.respond({"error":"Demo parolası (123) yalnızca panel bilgisayarında geçerlidir"},403)
                 u=db.authenticate(d.get("user_id",""),d.get("password","")) if isinstance(d,dict) else None
                 if not u:
                     time.sleep(0.5)
@@ -378,6 +401,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not db.user_exists(u):raise ValueError("Sporcu bulunamadı")
                 actor=self.effective_role()[1] or "coach"
                 return self.respond(planner.create_program(u,d["station_id"],d["mode"],d["limits"],actor))
+            if path=="/api/programs/approve":
+                return self.respond(planner.approve(d["program_id"],d["exercises"],self.effective_role()[1] or "coach"))
+            if path=="/api/programs/reject":
+                return self.respond(planner.reject(d["program_id"]))
+            if path=="/api/programs/suggest":
+                u=db.check_user_id(d["user"])
+                # the latest device workout; with none yet, the sample history (labelled as such in the proposal)
+                p=planner.propose_next(u,None,"coach") or planner.propose_next(u,None,"coach",planner.SAMPLE_SOURCES)
+                if p is None:raise ValueError("Bu sporcunun kayıtlı antrenmanı yok: öneri son antrenmana göre hazırlanır")
+                return self.respond(p)
             if path=="/api/plans/decide":
                 if ath is None:return self.respond({"error":"Yalnızca sporcu kendi önerisini onaylayabilir"},403)
                 planner.decide(d["offer_id"],d["decision"],ath,"web")
@@ -424,12 +457,14 @@ def main():
     if a.demo:
         print("Synthetic rows imported:",db.import_demo(),flush=True)
         print("Synthetic plan rows imported:",db.import_demo_plan(),flush=True)
-        for u in db.source_users("synthetic"):db.ensure_athlete_password(u["user_id"],"1234")
-        for uid in ("U01","U02"):db.ensure_athlete_password(uid,"1234")
         print("Training explicitly marked DEMO models...",flush=True);r=train("demo")
         print(json.dumps({k:v.get("status") for k,v in r["models"].items()}),flush=True)
         print("Training DEMO capacity models (Random Forest Regressor)...",flush=True);rc=train_capacity("demo")
         print(json.dumps({k:v.get("status") for k,v in rc["models"].items()}),flush=True)
+        rs=demo_seed.seed()
+        if rs["seeded"]:print(f"Yerel demo kuruldu: {rs['sample_sets']} örnek set (U01, U02), başlangıç programları {rs['programs']}",flush=True)
+        else:print("Yerel demo daha önce kurulmuş: örnek kayıtlar tekrar eklenmedi, mevcut kayıtlar korundu.",flush=True)
+        print("Giriş (yalnızca bu bilgisayar): User 1 · User 2 · Coach — parola 123",flush=True)
     if a.lan and len(TOKEN)<12:p.error("Set CLIMBTRACK_TOKEN (at least 12 characters) before using --lan")
     host="0.0.0.0" if a.lan else "127.0.0.1"
     print(f"Open http://127.0.0.1:{a.port} — SQLite: {db.DB}",flush=True)

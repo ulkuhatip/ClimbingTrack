@@ -3,7 +3,7 @@
 // Olcumu bloklamamak icin HTTP gonderimi AYRI bir FreeRTOS gorevinde (cekirdek 0) calisir; loop() cekirdek 1'de.
 // - Canli mesajlar kayipli: kuyruk doluysa en yenisi atlanir.
 // - Set kayitlari onemli: gonderilemezse saklanir ve tekrar denenir (sunucu UNIQUE ile tekrarlari yok sayar).
-// - Sunucu yaniti {"commands":["CARD 1 ...", ...]} komutlari ana donguye geri verilir (RFID kart -> kullanici).
+// - Sunucu yaniti {"commands":["CARD 1 ...","PROG 1 ...", ...]} komutlari ana donguye geri verilir (kart -> kullanici, program).
 #include "config.h"
 
 #if ENABLE_WIFI && defined(ARDUINO_ARCH_ESP32)
@@ -12,6 +12,7 @@
 #include "wifi_config.h"
 
 #define NET_MSG_LEN 1800
+#define NET_CMD_LEN 160   // PROG komutu (4 egzersizlik program) bu uzunluga sigar
 struct NetMsg { bool important; char body[NET_MSG_LEN]; };
 static QueueHandle_t netOut=nullptr, netCmd=nullptr;
 static volatile bool netUp=false;
@@ -23,7 +24,7 @@ inline void netEnqueue(const char* json,bool important){
   if(xQueueSend(netOut,&m,0)!=pdTRUE && important) Serial.println("{\"type\":\"info\",\"msg\":\"wifi queue full, set kept on USB only\"}");
 }
 inline bool netPollCommand(char* out,size_t n){
-  if(!netCmd)return false; char b[96];
+  if(!netCmd)return false; char b[NET_CMD_LEN];
   if(xQueueReceive(netCmd,b,0)!=pdTRUE)return false;
   strncpy(out,b,n-1); out[n-1]=0; return true;
 }
@@ -33,7 +34,7 @@ static void netHandleReply(const String& r){
   p=r.indexOf('[',p); int end=r.indexOf(']',p); if(p<0||end<0)return;
   while(true){
     int a=r.indexOf('"',p+1); if(a<0||a>end)break; int b=r.indexOf('"',a+1); if(b<0||b>end)break;
-    char cmd[96]; String c=r.substring(a+1,b); strncpy(cmd,c.c_str(),95); cmd[95]=0;
+    char cmd[NET_CMD_LEN]; String c=r.substring(a+1,b); strncpy(cmd,c.c_str(),NET_CMD_LEN-1); cmd[NET_CMD_LEN-1]=0;
     xQueueSend(netCmd,cmd,0); p=b;
   }
 }
@@ -70,7 +71,7 @@ static void netTask(void*){
   }
 }
 inline void netBegin(){
-  netOut=xQueueCreate(16,sizeof(NetMsg)); netCmd=xQueueCreate(6,96);
+  netOut=xQueueCreate(16,sizeof(NetMsg)); netCmd=xQueueCreate(6,NET_CMD_LEN);
   xTaskCreatePinnedToCore(netTask,"ct_net",16384,nullptr,1,nullptr,0);
 }
 inline bool netConnected(){return netUp;}

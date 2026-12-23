@@ -10,7 +10,7 @@ Her istasyon mesajında `station_id` (1/2) ve kullanıcı bilgisi (`user_id`, `r
 | `hello` | açılış | – | `fw`, `boot` (açılış kimliği), `stations`, `wifi`, `slot_ms` |
 | `live` | istasyon başına 5 Hz | `live_state` (istasyon başına 1 satır) + `samples` | aşağıda |
 | `set` | set bitince (STOP) | `sets` (yalnız `valid:true`) | aşağıda |
-| `event` | kullanıcı atama, set başlangıcı | `live_state` | `event`: `user` / `start` |
+| `event` | RFID girişi, set başlangıcı, çıkış | `live_state`, `sessions` | `event`: `user` (antrenman başlar) / `start` / `logout` (antrenman biter → AI önerisi) |
 | `rfid` | kart okununca | `live_state.rfid_uid` | `station_id` = OLED'de seçili istasyon, `uid` |
 | `ack` | her komuta | – | `cmd`, `ok`, `msg` |
 | `offer_ack`, `offer_reply`, `target_applied`, `offer_cancelled` | hedef önerisi | `target_offers`, `approvals` | [KOMUT_PROTOKOLU.md](KOMUT_PROTOKOLU.md) |
@@ -24,12 +24,23 @@ Her istasyon mesajında `station_id` (1/2) ve kullanıcı bilgisi (`user_id`, `r
  "exercise":"pushup","session_id":"S1-4567-01","set_index":1,"state":"RUN","armed":true,
  "repetition_count":3,"half_reps":1,"target":3.0,"elapsed_time":11.4,"rest_time":null,"rest_plan":60,
  "hold_time":null,"hold_longest":0.0,"in_position":false,"distance":34.0,"sensor_ok":true,"cal":[32.0,18.0],
- "samples":[[12965,34.0],[13045,34.0],[13125,null]]}
+ "samples":[[12965,34.0],[13045,34.0],[13125,null]],"prog":12,"set_no":2,"set_total":3}
 ```
 - `state`: `IDLE` (set yok), `RUN` (set sürüyor), `REST` (set bitti, dinlenme sayıyor). `armed=false`: başlangıç konumu bekleniyor.
 - `elapsed_time` set süresi, `rest_time` gerçek (ölçülen) dinlenme, `hold_time` şu anki kesintisiz pozisyon süresi.
 - `samples`: son mesajdan beri yapılan **tüm** ölçümler `[ESP32 ms, cm]`, `null` = geçersiz. Replay bunları kullanır. `(station_id, boot, ms)` tekildir.
 - `sensor_ok=false`: son 1 sn'de geçerli ölçüm yok. Panel 3D modeli durdurur.
+- `prog`: cihazdaki antrenör programının kimliği (0 = varsayılan program). Sunucu, sporcunun onaylı programı bundan farklıysa `PROG` komutunu
+  gönderir (2 sn'de bir, cihaz bu kimliği bildirene kadar). `prog` alanı göndermeyen eski firmware `PROG` almaz.
+- `set_no` / `set_total`: seçili egzersizde sıradaki set / programdaki set sayısı (OLED'deki “SET 2/3”). `target`, set sürerken o setin
+  başında sabitlenen hedeftir: sporcu hedefi geçebilir, set yalnızca SW (veya `STOP`) ile biter.
+
+### event: logout (antrenmanı bitir)
+```json
+{"type":"event","station_id":1,"event":"logout","user_id":"U01","session_id":"S1-4567-01","sets":3}
+```
+Aynı kart ikinci kez okutulunca (set sürüyorsa OLED'de onaydan sonra) gönderilir. Sunucu istasyonu boşaltır, antrenmanı kapatır
+(`sessions.ended_at`) ve setler kaydedildiyse antrenör için yeni AI önerisi hazırlar. Diğer istasyon etkilenmez.
 
 ### set (tamamlanan set)
 ```json
@@ -53,7 +64,7 @@ Her istasyon mesajında `station_id` (1/2) ve kullanıcı bilgisi (`user_id`, `r
 | Komut | Anlam |
 |---|---|
 | `S1 USER U03 [isim]` | İstasyon 1'e kullanıcı (yeni seans açılır) |
-| `S1 LOGOUT` | İstasyonu boşalt |
+| `S1 LOGOUT` | Antrenmanı bitir ve istasyonu boşalt (logout olayı gönderilir) |
 | `S2 EX pushup\|squat\|plank\|hang` | Egzersiz |
 | `S1 TARGET 12` / `S1 REST 60` | Hedef (tekrar veya sn) / planlanan dinlenme |
 | `S1 CAL 32 18` | Kalibrasyon (şınav/squat: üst alt; plank/hang: min max) |
@@ -63,7 +74,8 @@ Her istasyon mesajında `station_id` (1/2) ve kullanıcı bilgisi (`user_id`, `r
 | `STATUS`, `HELP` | |
 | `CARD 2 E0544558 U02 Ayse` | (PC otomatik) kart SQLite'ta kayıtlı: kullanıcıyı ata |
 | `CARDUNKNOWN 2 A1B2C3D4` | (PC otomatik) kart kayıtlı değil |
-| `OFFER`, `APPLY`, `OFFERCANCEL` | (PC otomatik) hedef önerisi ve aktarımı: [KOMUT_PROTOKOLU.md](KOMUT_PROTOKOLU.md) |
+| `PROG 1 U01 12 pushup:3:16:90 squat:3:18:90 plank:3:50:60 hang:3:15:135` | (PC otomatik) antrenörün onayladığı program: `hareket:set:hedef:dinlenme`. Kullanıcı istasyondaki kişi değilse veya değer sınır dışıysa (set 1–8, hedef 1–100 tekrar / 1–600 sn, dinlenme 0–600) reddedilir. Süren set kendi hedefini korur |
+| `OFFER`, `APPLY`, `OFFERCANCEL` | (PC otomatik, önceki sporcu onaylı akış) hedef önerisi ve aktarımı: [KOMUT_PROTOKOLU.md](KOMUT_PROTOKOLU.md) |
 | `PLANYES 1`, `PLANNO 1` | Öneriyi arayüz olmadan kabul / red (deneme) |
 Önek yoksa komut OLED'de seçili istasyona gider (eski tek istasyon komutlarıyla uyum).
 

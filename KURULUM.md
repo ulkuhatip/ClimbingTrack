@@ -1,6 +1,6 @@
 # Kurulum rehberi (iki istasyonlu ClimbTrack)
 
-Sıra önemli: **önce yazılımı ve demo modunu çalıştırın, sonra tek sensörle donanımı bağlayın, en son ikinci sensörü ekleyin.**
+Sıra önemli: **önce yazılımı ve donanımsız demoyu çalıştırın, sonra tek sensörle donanımı bağlayın, en son ikinci sensörü ekleyin.**
 
 ## 0. Gerekenler
 - Windows/macOS/Linux bilgisayar, **Python 3.12** (test edilen: 3.12.10), Arduino IDE 2.x
@@ -14,46 +14,53 @@ cd ClimbingTrack
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1          # engellenirse komutları .venv\Scripts\python.exe ile çalıştırın
 python -m pip install -r requirements.txt
-python users.py seed-team           # arkadaşın iki kartı: 62685B51 -> U01, E0544558 -> U02 (isimleri sonra değiştirin)
 python run_tests.py                 # tüm yazılım testleri (C++ testleri için g++ gerekir, yoksa atlanır)
-python app.py --demo                # sentetik veriyi yükler, 4 egzersiz için DEMO modellerini eğitir, paneli açar
+python app.py --demo                # yerel demo: hesaplar, örnek geçmiş, başlangıç programları, AI modelleri
 ```
-Tarayıcı: **http://127.0.0.1:8000**. Kart isimleri: `python users.py add 62685B51 U01 "Ayşe"`.
+Tarayıcı: **http://127.0.0.1:8000**.
 
-> `seed-team` adımını atlamayın: firmware'deki yedek kart listesi (`config.h` → `KNOWN_CARDS`) kartı PC bağlı olmasa da tanır, ama SQLite'ta kayıtlı olmayan kartla gelen set **güvenlik gereği kaydedilmez** ("Unknown RFID card").
+`--demo` ilk açılışta (yalnızca bir kez; yeniden başlatınca tekrar eklenmez, mevcut kayıtlar silinmez):
+- Hesaplar: **User 1**, **User 2** (sporcu) ve **Coach** (antrenör), parola **123**. Bu parola yalnızca yerel demo içindir:
+  sunucu `123` ile girişi yalnızca panel bilgisayarından (127.0.0.1) kabul eder; üretim/LAN güvenlik ayarı değildir.
+- RFID kartları: 62685B51 → User 1 (U01), E0544558 → User 2 (U02) (kart başka birine kayıtlıysa dokunulmaz).
+- User 1 (ileri seviye, düzenli gelişim) ve User 2 (başlangıç) için 8'er antrenmanlık **örnek geçmiş** (şınav, squat, plank, hangboard).
+  Kaynağı `synthetic`tir; panelde “Örnek geçmiş” olarak gösterilir, cihaz ölçümleriyle tek istatistikte birleştirilmez.
+- Her iki sporcu için örnek geçmişten hazırlanmış, onaylanmış başlangıç programı (ilk RFID girişinde cihaza iner).
+- AI modelleri örnek (sentetik) verilerle eğitilir: **gerçek sporcu modeli değildir**, panelde öyle yazılır.
 
-`--demo` olmadan da başlatılabilir (`python app.py`); o zaman sentetik veri yüklenmez ve model eğitilmez. Eğitilmemiş bir model **hiçbir tahmin/öneri üretmez**.
+`--demo` olmadan (`python app.py`) örnek veri ve hesaplar eklenmez. Kart isimleri: `python users.py add 62685B51 U01 "Ayşe"`.
 
-## 2. Panel: dört sayfa
-Soldaki menüden (telefonda üstteki menüden):
+## 2. Panel
+Antrenör (Coach) üç bölüm görür:
 
-| Sayfa | İçerik |
+| Bölüm | İçerik |
 |---|---|
-| **Live Training** | İstasyon bağlantı şeridi (USB/Wi-Fi, ölçüm/sn, son veri), iki istasyonun 3D figürü, egzersiz, tekrar, süre, hedef ilerlemesi, dinlenme, son 20 sn mesafe grafiği, demo modu |
-| **Athletes** | Sporcu profilleri (kartlar), profil özeti, gelişim grafiği, iki sporcu karşılaştırması, antrenman replay + hareket etiketi, kayıt tablosu, RFID kart kaydı |
-| **AI Coach** | Kişisel performans analizi, sonraki set başarı tahmini (gösterge), sınırlar içinde hedef önerisi, **"Bu sonuç neye dayanıyor?"** açıklaması (girdiler, değerleri ve model önemleri) |
-| **Model Lab** | Veri setleri (kaynak başına ayrı), gerçek veri yeterliliği, Random Forest parametreleri, eğitim/test ayrımı, accuracy, balanced accuracy, F1, Brier, confusion matrix, baseline farkı, girdi önemleri, 2. model, ölçüm sınırları |
+| **Canlı Antrenman** | İki istasyonun bağlantı şeridi (USB/Wi-Fi, ölçüm/sn), istasyon başına 3D figür, hareket, SET x/y, tekrar/süre, hedef, dinlenme, mesafe grafiği ve o antrenmanda kaydedilen setler. RFID girişi olmayan istasyon **pasiftir**; figür yalnızca girişli, bağlı ve geçerli ölçüm veren istasyonda hareket eder. **İncele** bir istasyonu büyütür, diğeri akmaya devam eder |
+| **Sporcular** | Sporcu kartları; her hareket için gelişim grafiği (en iyi set, hedef) ve antrenman geçmişi (set, hedef, sonuç, dinlenme, tekrar süresi, hareket aralığı, tutarlılık, kopma) |
+| **Antrenman Programları** | Antrenman sonrası hazırlanan AI önerisi ve gerekçesi; set/hedef/dinlenme düzenlenir → **Onayla ve gönder** (veya Reddet). Gönderilen programın cihaza ulaşıp ulaşmadığı, önceki programlar |
 
-3D görünümde **sürükleyerek** kamerayı döndürebilir, **çift tıklayarak** varsayılan açıya dönebilirsiniz. Her egzersizin kendi kamera açısı vardır.
+Sporcu (User 1 / User 2) yalnızca kendi verisini görür: **Programım** (antrenörün gönderdiği program, cihazdaki açık oturum), **Antrenman Geçmişim**, **Gelişimim**. Bekleyen AI önerilerini göremez.
 
-## 3. Demo modu (donanım yokken)
-1. `python app.py --demo` ile paneli açın, **Live Training** sayfasında **"Demo modunu başlat"** düğmesine basın.
-2. İki sanal sporcu (Sanal Sporcu A / B) iki istasyon panelinde hareket eder. Her biri için açılır listeden **Şınav, Squat, Plank, Hangboard** seçin.
-3. **Duraklat / Devam et** animasyonu dondurur; **Demoyu kapat** gerçek istasyon görünümüne döner.
-4. Sunum için doğrudan açma: `http://127.0.0.1:8000/?demo=1&a=squat&b=hang` (`a`, `b`: pushup, squat, plank, hang).
+3D figür ultrasonik mesafeye dayalı temsili bir görselleştirmedir, gerçek 3D iskelet takibi değildir. Sürükleyerek kamerayı döndürebilir, çift tıklayarak sıfırlayabilirsiniz.
 
-Demo verisinin ayrı tutulması:
-- Sanal sporcular **tarayıcıda** üretilir; sunucuya hiçbir şey gönderilmez, SQLite'a yazılmaz, AI eğitimine girmez.
-- Panel demo sırasında sarı çizgili **SİMÜLASYON** etiketi, sarı çerçeve ve "kaydedilmez" notu gösterir.
-- Üstteki bağlantı şeridi demo sırasında da **gerçek** istasyonların durumunu gösterir (simülasyon "bağlı" görünmez).
-- Simülasyon, firmware'in varsayılan kalibrasyonlarını (şınav 32/18, squat 80/50, plank 12–45, hang 5–40 cm) ve aynı sayma kurallarını kullanır; yaklaşık %12 yarım tekrar ve plank/hang'de ara sıra kopma üretir. Set hedefe ulaşınca 15 sn dinlenme ve yeni set başlar.
+Model değerlendirme araçları (eski Model Lab: metrikler, confusion matrix, baseline) ana arayüzden kaldırıldı; kodu ve API'si (`/api/metrics`, `/api/dataset`, `/api/train`) ile testleri korunur.
+
+## 3. Donanımsız demo (sanal cihaz)
+`demo_cihaz.py`, ESP32 firmware'inin JSON mesajlarını üretip USB köprüsünün kullandığı yoldan geçirir: iki sporcu aynı anda set yapar,
+çıkışta AI önerisi oluşur, koç onaylar, program bir sonraki girişte `PROG` ile sanal cihaza iner. **Simülasyondur, ölçüm değildir**;
+bu yüzden yalnızca ayrı bir veri tabanına yazar (gerçek `data/climbtrack.sqlite` dosyasını reddeder):
+```powershell
+$env:CLIMBTRACK_DB="data/demo_cihaz.sqlite"; python app.py --demo     # 1. terminal
+$env:CLIMBTRACK_DB="data/demo_cihaz.sqlite"; python demo_cihaz.py     # 2. terminal  (--onayla: koç onayını betik verir, --hizli: kısa dinlenme)
+```
+Ayrıntılı akış: [DEMO_SENARYOSU.md](DEMO_SENARYOSU.md).
 
 ## 4. Donanım: adım 1, tek sensör (mevcut devre)
 1. Güç kesikken arkadaşın devresini `PIN_TABLOSU.md` ile karşılaştırın. **Echo hattında 1k/2k bölücü var mı?** Yoksa takın.
 2. `firmware/sensor_test/sensor_test.ino` yükleyin. Serial Monitor 115200: `S1 23.4 cm  S2 NO_ECHO` (ikinci sensör takılı değilken normal). Kartonu 20, 40, 60 cm'ye koyup cetvelle karşılaştırın.
 3. `firmware/climbtrack_duo/config.h` içinde `#define ENABLE_STATION2 0` yapın, `climbtrack_duo.ino` yükleyin (kart: Deneyap Kart / Deneyap Kart 1A).
-4. Serial Monitor'de `{"type":"hello",...,"stations":1}` görmelisiniz. OLED: sol yarı İstasyon 1, sağda "2.sensor kapali".
-5. Kartı okutun → OLED'de "IST1: User 1". Joystick bas → menü → `[ SET BASLAT ]` → bas. Kartonla 3 şınav hareketi (32 cm üst, 18 cm alt), tekrar bip, sonra menüden `[ SET BITIR ]`.
+4. Serial Monitor'de `{"type":"hello",...,"stations":1}` görmelisiniz. OLED: "KART OKUTUN".
+5. Kartı okutun → OLED: `> HEDEF / CIKIS`. HEDEF → SINAV → `SW: SET 1 BASLAT`. Kartonla 3 şınav hareketi (32 cm üst, 18 cm alt): her tam tekrarda kısa bip, ekranda `3/10 TEKRAR`. Hedefe ulaşınca set **bitmez** (`HEDEF +n DEVAM!`); `SW: SETI BITIR` ile bitirin (set sesi, `SET 1/3 KAYDEDILDI`). Aynı kartı tekrar okutmak antrenmanı bitirir (set sürüyorsa önce onay sorulur). Kontroller: YUKARI/AŞAĞI satır, SW seç; iki sporcu açıkken SAĞ/SOL kullanıcı değiştirir (diğer istasyon durmaz).
 6. Serial Monitor'ü **kapatın** (port tek programa açılır), köprüyü ayrı terminalde açın:
    ```powershell
    python usb_bridge.py --port COM3 --source bench --quiet
@@ -112,13 +119,13 @@ Uyumluluk kontrolü (kod incelemesi, donanımda denenmedi): firmware set mesajı
 - Windows Güvenlik Duvarı ilk açılışta Python'a izin sorar: yalnızca "Özel ağ" seçin.
 
 ## 9. Yapay zekâ: veri ayrımı ve yeterlilik
-- **Demo modeli** yalnızca `synthetic`, **gerçek veri modeli** yalnızca `sensor` + `manual` ile eğitilir. `bench` (masaüstü test) başarı modeline hiç girmez; demo modu verisi sunucuya hiç gelmez.
-- Her egzersiz için en az **20 kullanılabilir set** (sporcunun ilk seti hariç), **4 sporcu** ve hem başarılı hem başarısız set gerekir. Model Lab → "Gerçek veri yeterliliği" eksik olanı gösterir; AI Coach gerçek modda yetersizliği kırmızı uyarıyla belirtir.
+- **Demo modeli** yalnızca `synthetic`, **gerçek veri modeli** yalnızca `sensor` + `manual` ile eğitilir. `bench` (masaüstü test) başarı modeline hiç girmez.
+- Her egzersiz için en az **20 kullanılabilir set** (sporcunun ilk seti hariç), **4 sporcu** ve hem başarılı hem başarısız set gerekir. Yeterlilik `/api/dataset` ile görülür. Yeterli gerçek veri yokken antrenman önerisi kural tabanlı hesaplanır ve gerekçesinde böyle yazılır.
 - Yeterli veri yoksa model **eğitilmez ve sonuç üretmez**. Yeniden eğitimde, eğitilemeyen egzersizin eski model dosyası silinir (eski model yanıt veremez).
 - Random Forest ayarları korunmuştur: 200 ağaç, derinlik ≤5, yaprakta ≥3 örnek, random_state 42; sporcuya göre ayrık %30 test; baseline DummyClassifier (prior).
 
 ## 10. Paneli sahte istasyon akışıyla denemek (geliştirici testi)
-Demo modu (bölüm 3) çoğu durum için yeterlidir. Sunucu → panel zincirini de denemek isterseniz, ayrı bir test veri tabanıyla sahte iki istasyon akışı (gerçek kayıtlarınıza karışmaz):
+Bölüm 3'teki sanal cihaz çoğu durum için yeterlidir. Yalnızca sürekli mesafe akışı gerekiyorsa ayrı bir test veri tabanıyla sahte iki istasyon akışı (gerçek kayıtlarınıza karışmaz):
 ```powershell
 $env:CLIMBTRACK_DB = "data/panel_test.sqlite"
 python app.py --demo            # 1. terminal
@@ -137,13 +144,16 @@ python tests/panel_feed_sim.py  # 2. terminal (aynı CLIMBTRACK_DB)
 | `ingest.py` | USB ve Wi-Fi'nin ortak mesaj işleyicisi |
 | `app.py` | Yerel web sunucusu + API (canlı, geçmiş, karşılaştırma, replay, AI, veri seti, koç analizi, LAN güvenliği) |
 | `db.py` | SQLite şeması ve göçler (`users`, `sessions`, `sets`, `live_state`, `samples`, `set_labels`, `user_limits`) |
-| `dashboard.html` | Dört sayfalı panel (Live Training, Athletes, AI Coach, Model Lab) |
+| `dashboard.html` | Panel: antrenör (Canlı Antrenman, Sporcular, Antrenman Programları) ve sporcu (Programım, Geçmişim, Gelişimim) |
 | `static/dashboard.js`, `static/dashboard.css` | Panel mantığı ve koyu tema |
 | `static/figure.js` | Anatomik 3D sporcu (eklem çözümlü poz, egzersize göre kamera, sürükle-döndür); Three.js yerel kopya |
-| `static/demo.js` | Demo modu: iki sanal sporcu, yalnızca tarayıcıda |
 | `ai/model.py` | Random Forest başarı tahmini + sınırlar içinde hedef önerisi + veri yeterliliği |
 | `ai/motion_model.py` | 2. model: etiketli gerçek sensör setleriyle hareket örüntüsü sınıflandırma |
 | `ai/generate_demo.py` | Sentetik veri (4 egzersiz, 1152 set) |
 | `users.py` | Kart ↔ kullanıcı kayıt aracı |
-| `tests/`, `run_tests.py` | Yazılım testleri (`test_ui_api.py`: panel API'si, eğitilmemiş model koruması, demo ayrımı) |
+| `demo_seed.py` | Yerel demo kurulumu (bir kez): hesaplar, kartlar, örnek geçmiş, başlangıç programları |
+| `athletes.py` | Panel için okunur sporcu özetleri (antrenmanlar, gelişim; örnek geçmiş ve cihaz ölçümü ayrı) |
+| `planner.py` | Antrenman programları: antrenman sonrası AI önerisi, antrenör onayı, `PROG` ile cihaza teslim (ve önceki OFFER/APPLY akışı) |
+| `demo_cihaz.py` | Donanımsız demo: sanal iki istasyonlu ESP32 (ayrı veri tabanına yazar) |
+| `tests/`, `run_tests.py` | Yazılım testleri (`test_workflow.py`: demo kurulumu, iki sporcu, çıkış → öneri → onay → PROG; `test_ui_api.py`: panel yapısı, eğitilmemiş model koruması) |
 | `PROTOKOL.md` | JSON mesaj protokolü ve komutlar |

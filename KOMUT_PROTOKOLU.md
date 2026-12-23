@@ -1,5 +1,11 @@
 # Hedef önerisi protokolü: OLED, joystick ve buzzer tarafı için
 
+> **Güncel akış `PROG` komutudur.** AI önerisi antrenmandan (RFID çıkışından) sonra hazırlanır; antrenör web panelinde
+> (Antrenman Programları) düzenleyip onaylar; program sporcunun bir sonraki RFID girişinde `PROG <istasyon> <sporcu> <program>
+> hareket:set:hedef:dinlenme ...` ile cihaza iner ve OLED'deki HEDEF listesini doldurur (ayrıntı: [PROTOKOL.md](PROTOKOL.md)).
+> Aşağıdaki `OFFER` / `APPLY` akışı (sporcunun cihazda onayladığı öneri) **önceki akıştır**: backend ve `plan_link.h` geriye dönük
+> uyum için korunur ve testleri çalışır, ancak yeni OLED arayüzü bu önerileri artık ekranda göstermez.
+
 Bu belge, OLED/joystick/buzzer arayüzünü geliştiren ekip arkadaşı içindir. Backend ve cihaz tarafındaki mesajlaşma hazırdır. **Senin yapacağın: öneriyi ekranda göstermek ve joystick cevabını iki fonksiyonla iletmek.** JSON veya seri port ile uğraşman gerekmez.
 
 > Durum: gerçek firmware kaynağı bilgisayarda taklit Arduino ile backend'e karşı test edildi (`tests/test_plan_link.py`). **Gerçek ESP32'de, gerçek USB/Wi-Fi üzerinde henüz denenmedi.**
@@ -11,7 +17,7 @@ Bu belge, OLED/joystick/buzzer arayüzünü geliştiren ekip arkadaşı içindir
 | Onaylanan hedefi ve dinlenmeyi sonraki sete aktarma | Joystick ile kabul / red |
 | Set sürerken gelen hedefi bekletme | İstersen yeni öneri sesi |
 
-`ui.h`, `joystick.h`, `buzzer.h` ve `config.h` (pinler) bu çalışmada **değiştirilmedi**.
+`config.h` (pinler) ve `joystick.h` değişmedi. `ui.h` ve `buzzer.h` sonradan yeni HEDEF / CIKIS arayüzü için yeniden düzenlendi (öneri ekranı yok).
 
 `.ino` dosyanın kendi sürümünle çalışıyorsan şu üç satırın bulunduğundan emin ol:
 ```cpp
